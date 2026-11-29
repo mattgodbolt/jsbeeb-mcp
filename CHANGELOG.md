@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.8.0](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.7.0...v4.8.0) (2026-11-29)
+
+
+### Features
+
+* expose VDFS, trace, teletext adaptor and CPU multiplier; autoboot via the session ([#79](https://github.com/mattgodbolt/jsbeeb-mcp/issues/79)) ([3d4a363](https://github.com/mattgodbolt/jsbeeb-mcp/commit/3d4a3637e8e4e150bf98f95904db22b47b080ba8))
+
+
+### Bug Fixes
+
+* **deps:** bump jsbeeb from 2.25.0 to 2.26.0 ([#75](https://github.com/mattgodbolt/jsbeeb-mcp/issues/75)) ([2219f8e](https://github.com/mattgodbolt/jsbeeb-mcp/commit/2219f8e7dd9360421ad5599b3ecd42e0fc42a96d))
+* **deps:** update jsbeeb to 2.28.1, sharp to 0.35.6, lint-staged to 17.6.3 ([#78](https://github.com/mattgodbolt/jsbeeb-mcp/issues/78)) ([745e030](https://github.com/mattgodbolt/jsbeeb-mcp/commit/745e0300c2ae6b1f007f27874f34a298286977fd))
+* **deps:** update jsbeeb to 2.28.2 ([#80](https://github.com/mattgodbolt/jsbeeb-mcp/issues/80)) ([4877155](https://github.com/mattgodbolt/jsbeeb-mcp/commit/48771553c1d767d6c72d86e58e7b642d9af28884))
+
 ## [4.7.0](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.6.0...v4.7.0) (2026-11-19)
 
 
