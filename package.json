@@ -24,8 +24,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "jsbeeb": "^2.26.0",
-    "sharp": "^0.35.5",
+    "jsbeeb": "^2.28.1",
+    "sharp": "^0.35.6",
     "zod": "^4.6.7"
   },
   "repository": {
@@ -43,7 +43,7 @@
   "license": "GPL-3.0-or-later",
   "devDependencies": {
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.0",
+    "lint-staged": "^17.6.3",
     "prettier": "^3.10.1"
   }
 }
