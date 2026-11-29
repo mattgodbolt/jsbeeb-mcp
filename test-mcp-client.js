@@ -9,10 +9,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { findModel } from "jsbeeb";
 import sharp from "sharp";
-import { writeFileSync, readFileSync, unlinkSync } from "fs";
+import { writeFileSync, readFileSync, unlinkSync, mkdtempSync, rmSync } from "fs";
 import { crc32 } from "zlib";
 import { tmpdir } from "os";
-import { resolve, dirname } from "path";
+import { resolve, dirname, join } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -202,7 +202,7 @@ async function main() {
     ok("has run_until_address", toolNames.includes("run_until_address"));
     ok("has start_coverage", toolNames.includes("start_coverage"));
     ok("has stop_coverage", toolNames.includes("stop_coverage"));
-    for (const name of ["step_back", "step_back_out", "reverse_continue", "who_wrote", "history"]) {
+    for (const name of ["step_back", "step_back_out", "reverse_continue", "who_wrote", "trace", "history"]) {
         ok(`has ${name}`, toolNames.includes(name));
     }
 
@@ -562,7 +562,10 @@ async function main() {
         textContent(await callTool(client, "boot_disc", { session_id: sid2, image_path: discPathBoot })),
     );
     ok("boot_disc drops the pending typing", bootWhileTyping.cancelled_typing === true);
-    ok("and saw SHIFT held at the reset", bootWhileTyping.shift_held_at_reset === true);
+    ok(
+        "and the MOS asked for the boot and drive 0 started",
+        bootWhileTyping.boot_requested === true && bootWhileTyping.drive_started === true,
+    );
     const bootedWhileTyping = JSON.parse(textContent(await callTool(client, "run_until_prompt", { session_id: sid2 })));
     ok("so the disc autoboots", bootedWhileTyping.screenText.includes("HELLO FROM BEEBASM"));
     const afterBoot = await keyboard();
@@ -777,6 +780,7 @@ async function main() {
     const bootDiscParsed = JSON.parse(textContent(bootDiscResult));
     ok("boot_disc confirms", bootDiscParsed.booting === true);
     ok("boot_disc loaded disc", bootDiscParsed.disc.endsWith("hello.ssd"));
+    ok("boot_disc stops once drive 0 starts", bootDiscParsed.drive_started && bootDiscParsed.frames_held > 0);
     // Run until prompt to verify the disc actually booted
     const bootDiscRun = await callTool(client, "run_until_prompt", { session_id: sid3 });
     const bootDiscOutput = JSON.parse(textContent(bootDiscRun));
@@ -1185,6 +1189,42 @@ async function main() {
     );
     await callTool(client, "destroy_machine", { session_id: aliasedSid });
 
+    // --- VDFS, teletext and CPU multiplier ---
+    console.log("\n--- vdfs ---");
+    const vdfsFolder = mkdtempSync(join(tmpdir(), "jsbeeb-mcp-vdfs-"));
+    const vdfsSid = JSON.parse(
+        textContent(await callTool(client, "create_machine", { vdfs_folder: vdfsFolder })),
+    ).session_id;
+    await callTool(client, "type_input", { session_id: vdfsSid, text: "*VDFS" });
+    await callTool(client, "type_input", { session_id: vdfsSid, text: 'F%=OPENOUT "OPEN":BPUT#F%,65' });
+    await callTool(client, "run_until_prompt", { session_id: vdfsSid });
+    ok(
+        "a file the BBC still has open is in the VDFS folder when the call returns",
+        readFileSync(join(vdfsFolder, "OPEN"), "latin1") === "A",
+    );
+    const vdfsKeep = await client.callTool({ name: "history", arguments: { session_id: vdfsSid, recent: 3 } });
+    ok("a VDFS machine refuses to keep history", vdfsKeep.isError === true);
+    const vdfsState = JSON.parse(textContent(await callTool(client, "save_state", { session_id: vdfsSid }))).state_id;
+    await callTool(client, "destroy_machine", { session_id: vdfsSid });
+    rmSync(vdfsFolder, { recursive: true });
+    const relativeVdfs = await client.callTool({ name: "create_machine", arguments: { vdfs_folder: "games" } });
+    ok("a relative VDFS folder is refused", relativeVdfs.isError === true);
+
+    const fittedSid = JSON.parse(
+        textContent(await callTool(client, "create_machine", { teletext_adaptor: true, cpu_multiplier: 2 })),
+    ).session_id;
+    const intoFitted = await client.callTool({
+        name: "restore_state",
+        arguments: { session_id: fittedSid, state_id: vdfsState },
+    });
+    ok(
+        "a state restores only into a machine fitted the same, teletext, multiplier and VDFS included",
+        intoFitted.isError === true &&
+            ["teletext_adaptor", "cpu_multiplier", "vdfs"].every((f) => textContent(intoFitted).includes(f)),
+    );
+    await callTool(client, "delete_state", { state_id: vdfsState });
+    await callTool(client, "destroy_machine", { session_id: fittedSid });
+
     // --- Econet ---
     console.log("\n--- econet ---");
     const econetSid = JSON.parse(
@@ -1446,6 +1486,12 @@ async function main() {
     await tool("run_until_address", { address: rtsAt, timeout_secs: 1 });
     const out = await tool("step_back_out", {});
     ok("step_back_out lands on the JSR that entered the routine", out.moved && out.registers.pc === callAt);
+    const traced = await tool("trace", { count: 3 });
+    const newest = traced.entries.at(-1);
+    ok(
+        "trace ends with the instruction that ran last",
+        traced.entries.length === 3 && newest.addressHex === "0x2007" && newest.instruction === "JMP $2003",
+    );
 
     await tool("set_breakpoint", { address: afterCall });
     const stop = await tool("run_for_cycles", { cycles: 40000 });

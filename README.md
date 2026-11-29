@@ -149,7 +149,7 @@ work on a session `create_machine` returns. Calls that name the same
 
 | Tool                    | Description                                                                                                                                                                                                                                                                                                                                                         |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_machine`        | Boot any machine jsbeeb has (BBC B, Master 128, Acorn Atom), returns a `session_id`; optional `tube` attaches a 65C02 second processor, and `econet` a network with a file server a Master can log on to (`station_id` sets the station number), and `video_nula` a VideoNuLA; `extra_roms` and `bank_roms` fit sideways ROMs (see [Sideways ROMs](#sideways-roms)) |
+| `create_machine`        | Boot any machine jsbeeb has (BBC B, Master 128, Acorn Atom), returns a `session_id`; options fit a Tube second processor (`tube`), `econet` (with `station_id`), `video_nula`, `teletext_adaptor`, a quicker CPU (`cpu_multiplier`), a host [VDFS](#vdfs) folder (`vdfs_folder`) and sideways ROMs (`extra_roms`, `bank_roms`; see [Sideways ROMs](#sideways-roms)) |
 | `destroy_machine`       | Free a session                                                                                                                                                                                                                                                                                                                                                      |
 | `load_basic`            | Tokenise + load BBC BASIC source into PAGE                                                                                                                                                                                                                                                                                                                          |
 | `type_input`            | Type text at the current keyboard prompt, then one RETURN unless the text ends in a newline                                                                                                                                                                                                                                                                         |
@@ -171,6 +171,7 @@ work on a session `create_machine` returns. Calls that name the same
 | `step_back_out`         | Step back to the JSR, BRK or interrupt that entered the current routine                                                                                                                                                                                                                                                                                             |
 | `reverse_continue`      | Run backwards to the newest hit of a breakpoint set with `set_breakpoint`                                                                                                                                                                                                                                                                                           |
 | `who_wrote`             | Find the last write to a byte: the instruction, the value, the cycle and how long ago                                                                                                                                                                                                                                                                               |
+| `trace`                 | The last instructions run before now, and the interrupts taken between them, with the registers as each began                                                                                                                                                                                                                                                       |
 | `history`               | See or set how much history the machine keeps for stepping back                                                                                                                                                                                                                                                                                                     |
 | `start_coverage`        | Start counting every instruction address the host CPU executes                                                                                                                                                                                                                                                                                                      |
 | `stop_coverage`         | Stop counting and summarise: stretches of code run, by bank, and the hottest addresses                                                                                                                                                                                                                                                                              |
@@ -184,7 +185,7 @@ work on a session `create_machine` returns. Calls that name the same
 | `reset`                 | Reset the machine; with `autoboot: true`, holds SHIFT during reset (SHIFT+BREAK)                                                                                                                                                                                                                                                                                    |
 | `boot_disc`             | Load a disc image (file, archive or URL) and autoboot it (SHIFT+BREAK)                                                                                                                                                                                                                                                                                              |
 | `save_state`            | Snapshot the whole machine server-side, returns a `state_id`                                                                                                                                                                                                                                                                                                        |
-| `restore_state`         | Put a session back to a saved state (same model, tube, Econet, station and VideoNuLA only)                                                                                                                                                                                                                                                                          |
+| `restore_state`         | Put a session back to a saved state (same model and fittings only)                                                                                                                                                                                                                                                                                                  |
 | `list_states`           | List saved states, newest first                                                                                                                                                                                                                                                                                                                                     |
 | `delete_state`          | Discard a saved state and free its memory                                                                                                                                                                                                                                                                                                                           |
 
@@ -223,9 +224,9 @@ run starts with the instruction it stopped at.
 Every machine `create_machine` boots keeps a history as it runs, as the jsbeeb
 page does for its debugger: 3 recent snapshots, at most one a frame, and 30 more,
 at most one a second, each about 130KB on a Master to 200KB on a B (65KB more
-with a tube). An Econet machine keeps none, as no replay can repeat the
-network. `step_back`, `step_back_out`, `reverse_continue` and `who_wrote` replay
-from a snapshot before where they look, with what the session put in since
+with a tube). An Econet or VDFS machine keeps none, as no replay can repeat the
+network or the folder. `step_back`, `step_back_out`, `reverse_continue`,
+`who_wrote` and `trace` replay from a snapshot before where they look, with what the session put in since
 (keys, text from `type_input`, BREAK, `write_memory`, a soft `reset`), and check
 that the replay ends where the machine is. Each reports `moved` (or `found` for
 `who_wrote`) and, when it cannot go back, a `refusal` saying why, with the
@@ -312,8 +313,8 @@ they outlive the session they came from. The server holds at most 100 of them
 (roughly 0.4MB each) and refuses a further `save_state` rather than evicting one
 you may be about to restore. That is also what lets one state seed
 several machines: `restore_state` accepts any session of the same model,
-fitted the same way (tube, Econet, station number and VideoNuLA), so a single starting
-point can be run forward in parallel. Sideways ROMs come with the state, replacing
+fitted the same way (tube, Econet, station number, VideoNuLA, teletext adaptor,
+CPU multiplier, and whether it serves a VDFS folder), so a single starting point can be run forward in parallel. Sideways ROMs come with the state, replacing
 the target's own.
 
 ### Composable keyboard control
@@ -326,8 +327,10 @@ key_down SHIFT → reset → run_for_cycles (1s) → key_up SHIFT → run_until_
 ```
 
 Or use `reset` with `autoboot: true` / `boot_disc` / `run_disc` for common cases.
-Both report `shift_held_at_reset`, so a boot that lands in the tape filing
-system can be told apart from a disc that does not autoboot.
+These hold SHIFT only until drive 0 starts, and fail, saying why, when the MOS
+does not ask for a boot (a machine configured to boot on BREAK takes SHIFT to
+mean the opposite) or the drive never starts, so a disc that does not autoboot
+is told apart from a boot that never happened.
 
 Games read the keyboard matrix directly rather than through the OS, by internal
 key number (what `OSBYTE 121` takes). `key_down` and `key_up` accept `internal`,
@@ -373,8 +376,19 @@ full list for the model.
 - ✅ Tapes: `.uef` files and zips, from a file or a URL
 - ✅ Low-level keyboard control (key_down/key_up)
 - ✅ Extra sideways ROMs, in the free banks or the banks named
+- ✅ A host folder as the BBC's VDFS filing system
 - ✅ Breakpoints on execute, read or write, optionally only while a given sideways bank is paged in
 - ✅ Running to an address, and code coverage by address and sideways bank
+
+### VDFS
+
+`create_machine` with `vdfs_folder` serves that folder (an absolute path) to the
+BBC as its VDFS filing system: the folder is the BBC's `$`, its files are the
+BBC's files, and what the BBC saves lands in it, with `.inf` files for load and
+execution addresses. `type_input` `*VDFS` selects it, as the DFS or ADFS keeps
+the boot. Everything the BBC has written, open files included, is in the folder
+by the time each call on the session returns, so it can be read straight away.
+Not on the Atom or the B with MOS 0.10.
 
 ## Known limitations
 

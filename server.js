@@ -31,8 +31,10 @@ import { BBC } from "jsbeeb/src/keymap.js";
 import { ATOM } from "jsbeeb/src/keymap-atom.js";
 import { DefaultStationId, FileServerStationId } from "jsbeeb/src/econet.js";
 import { PageHistory } from "jsbeeb/src/replay.js";
+import { TraceDepth } from "jsbeeb/src/instruction-trace.js";
 import { AssertionError } from "node:assert";
 import { writeFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 
 // stdout is the JSON-RPC channel, and jsbeeb logs with console.log.
@@ -118,12 +120,16 @@ const MachineModels = allModels.filter((m) => m.synonyms.length > 0);
 const ModelNames = MachineModels.map((m) => m.synonyms[0]);
 const ModelDescription = "Machine to emulate: " + MachineModels.map((m) => `${m.synonyms[0]} (${m.name})`).join(", ");
 
+// Only a guard against a slip: every frame costs the host this many times the CPU work.
+const MaxCpuMultiplier = 16;
+
 function secondsOfCycles(modelName, seconds) {
     return seconds * findModel(modelName).cyclesPerSecond;
 }
 
 function cyclesToSeconds(session, cycles) {
-    return cycles / findModel(session.modelName).cyclesPerSecond;
+    const { model, cpuMultiplier } = session._machine.processor;
+    return cycles / (model.cyclesPerSecond * cpuMultiplier);
 }
 
 /**
@@ -234,27 +240,29 @@ function cancelPendingTyping(session) {
     return cancelled;
 }
 
-function isShiftHeld(session) {
-    const [shiftCol, shiftRow] = keyTable(session).SHIFT;
-    return session.heldKeys().some(([col, row]) => col === shiftCol && row === shiftRow);
+/**
+ * SHIFT+BREAK, after putting the disc `ref` names in drive 0 if given. The session's autoboot runs until drive 0
+ * starts and throws when the MOS will not boot; it refuses pending typing, so that is dropped first.
+ */
+async function autobootMachine(session, { hard = true, ref } = {}) {
+    const cancelledTyping = cancelPendingTyping(session);
+    const { name, ignored, framesHeld, bootRequested, completed } =
+        ref === undefined ? await session.autoboot({ hard }) : await session.bootDisc(ref, { hard });
+    return addBreakpointStop(session, {
+        ...(name !== undefined && { disc: name, ignored }),
+        frames_held: framesHeld,
+        boot_requested: bootRequested,
+        drive_started: completed,
+        cancelled_typing: cancelledTyping,
+    });
 }
 
-/**
- * SHIFT+BREAK: the SHIFT stays held for a second of the machine's time so the
- * OS sees it. Reports whether SHIFT really was down at the reset.
- */
-async function autobootMachine(session, hard = true) {
-    const cancelledTyping = cancelPendingTyping(session);
-    session.keyDownRaw(keyTable(session).SHIFT);
-    try {
-        session.reset(hard);
-        const shiftHeld = isShiftHeld(session);
-        await session.runFor(secondsOfCycles(session.modelName, 1));
-        return { shift_held_at_reset: shiftHeld, cancelled_typing: cancelledTyping };
-    } finally {
-        session.keyUpRaw(keyTable(session).SHIFT);
-    }
-}
+const AutobootNote =
+    "Runs only until drive 0 starts (frames_held says how long SHIFT was held, drive_started whether it did), " +
+    "so follow with run_until_prompt or run_for_cycles to let the boot finish. Fails, with the machine left " +
+    "where it stopped, if the MOS does not ask the filing system to boot (as on a machine configured to boot " +
+    "on BREAK, where SHIFT means do not boot), if drive 0 does not start, or if keys are held (release_all_keys). " +
+    "Not on the Atom.";
 
 // ---------------------------------------------------------------------------
 // Session store
@@ -448,12 +456,21 @@ const server = new McpServer({
 // a reset landing between the slices of a run would leave that run going on from a machine it never reached.
 const sessionQueues = new Map(); // sessionId → its latest call, settled
 
-/** Registers a tool as server.tool does, running the calls that name the same session_id one after another. */
+/**
+ * Registers a tool as server.tool does, running the calls that name the same session_id one after another, and
+ * writing what the BBC has written to its VDFS folder before each answers, so the caller can look there.
+ */
 function tool(name, description, schema, handler) {
     server.tool(name, description, schema, (args, extra) => {
         const { session_id } = args;
         if (!session_id) return handler(args, extra);
-        const call = (sessionQueues.get(session_id) ?? Promise.resolve()).then(() => handler(args, extra));
+        const call = (sessionQueues.get(session_id) ?? Promise.resolve()).then(async () => {
+            try {
+                return await handler(args, extra);
+            } finally {
+                await sessions.get(session_id)?.flushVdfs();
+            }
+        });
         const settled = call.then(
             () => {},
             () => {},
@@ -513,6 +530,33 @@ tool(
                 "Sideways ROMs to fit in the banks the model leaves free, highest first, passing over its " +
                     "sideways RAM. Fails if there are not enough free banks. Not on the Atom",
             ),
+        teletext_adaptor: z
+            .boolean()
+            .default(false)
+            .describe(
+                "Fit the Acorn teletext adaptor, receiving jsbeeb's recorded broadcasts. Its software is a " +
+                    "sideways ROM, such as extra_roms ['ats-3.0.rom']. Not on the Atom",
+            ),
+        cpu_multiplier: z
+            .number()
+            .positive()
+            .max(MaxCpuMultiplier)
+            .default(1)
+            .describe(
+                "Run the CPU this many times as fast as the rest of the machine. Cycle counts are the CPU's, so " +
+                    "a timeout in seconds (which counts cycles at the model's own speed) covers less of the " +
+                    "machine's time; the seconds reported by history and who_wrote allow for it",
+            ),
+        vdfs_folder: z
+            .string()
+            .optional()
+            .describe(
+                "Absolute path of a folder on this machine to serve to the BBC as the VDFS filing system: its " +
+                    "files are the BBC's, and what the BBC saves lands in it. Select it with type_input '*VDFS' " +
+                    "(a break leaves the DFS or ADFS in charge). Everything the BBC has written, open files " +
+                    "included, is in the folder by the time each call returns. As with Econet, no history is " +
+                    "kept, since a replay cannot repeat the folder. Not on the Atom or the B with MOS 0.10",
+            ),
         bank_roms: z
             .array(
                 z.object({
@@ -528,28 +572,51 @@ tool(
                     "Not on the Atom",
             ),
     },
-    async ({ model, boot_timeout_secs, tube, econet, station_id, video_nula, extra_roms, bank_roms }) => {
+    async ({
+        model,
+        boot_timeout_secs,
+        tube,
+        econet,
+        station_id,
+        video_nula,
+        teletext_adaptor,
+        cpu_multiplier,
+        vdfs_folder,
+        extra_roms,
+        bank_roms,
+    }) => {
         const { isAtom } = findModel(model);
         if (econet && isAtom) throw new Error("The Atom has no Econet");
         if (video_nula && isAtom) throw new Error("The Atom has no video ULA to replace with a VideoNuLA");
+        if (teletext_adaptor && isAtom) throw new Error("The Atom has no teletext adaptor");
         if (extra_roms?.length && isAtom) throw new Error("The Atom has no sideways ROM banks to load a ROM into");
+        if (vdfs_folder !== undefined && !isAbsolute(vdfs_folder)) {
+            throw new Error(`vdfs_folder must be an absolute path, not "${vdfs_folder}"`);
+        }
         const session = new MachineSession(model, {
             tube,
             econet,
             stationId: station_id,
             hasVideoNula: video_nula,
+            hasTeletextAdaptor: teletext_adaptor,
+            cpuMultiplier: cpu_multiplier,
+            vdfsFolder: vdfs_folder,
             extraRoms: extra_roms,
             bankRoms: bank_roms,
         });
+        const vdfs = vdfs_folder !== undefined;
         fittings.set(session, {
             tube,
             econet,
             station_id: econet ? (station_id ?? DefaultStationId) : undefined,
             video_nula,
+            teletext_adaptor,
+            cpu_multiplier,
+            vdfs,
         });
         await session.initialise();
-        // No replay can repeat a network, so an Econet machine keeps no history to pay for.
-        if (!econet) session.keepHistory(PageHistory);
+        // No replay can repeat a network or a host folder, so such a machine keeps no history to pay for.
+        if (!econet && !vdfs) session.keepHistory(PageHistory);
         const bootOutput = await session.boot(boot_timeout_secs);
         const id = newSessionId();
         sessions.set(id, session);
@@ -580,6 +647,7 @@ tool(
         const s = sessions.get(session_id);
         if (s) {
             endCoverage(s);
+            await s.flushVdfs();
             s.destroy();
             sessions.delete(session_id);
         }
@@ -1107,9 +1175,8 @@ tool(
 
 tool(
     "reset",
-    "Reset the BBC Micro. With autoboot=true, holds SHIFT during reset to trigger " +
-        "a disc autoboot (SHIFT+BREAK) and reports shift_held_at_reset. The boot sequence is initiated " +
-        "but not run to completion — use run_for_cycles or run_until_prompt afterwards as needed. " +
+    "Reset the BBC Micro. With autoboot=true, holds SHIFT during reset to autoboot the disc in drive 0 " +
+        `(SHIFT+BREAK). ${AutobootNote} ` +
         "Typing left pending by an interrupted type_input is dropped first (cancelled_typing).",
     {
         session_id: z.string().describe("Session ID from create_machine"),
@@ -1119,7 +1186,7 @@ tool(
     async ({ session_id, hard, autoboot }) => {
         const session = requireSession(session_id);
         if (autoboot) {
-            const booted = await autobootMachine(session, hard);
+            const booted = await autobootMachine(session, { hard });
             return { content: [{ type: "text", text: JSON.stringify({ reset: true, autoboot: true, ...booted }) }] };
         }
         const cancelledTyping = cancelPendingTyping(session);
@@ -1137,21 +1204,16 @@ tool(
 tool(
     "boot_disc",
     "Load a disc image, from a file here or from the archives or a URL as load_disc takes them, " +
-        "and autoboot it (SHIFT+BREAK). Equivalent to: load_disc → key_down SHIFT → reset → key_up SHIFT. " +
-        "The boot sequence is initiated but not run to completion — " +
-        "use run_for_cycles or run_until_prompt afterwards as needed. Reports shift_held_at_reset, and " +
-        "cancelled_typing if an interrupted type_input had to be dropped first.",
+        "and autoboot it (SHIFT+BREAK), as load_disc then reset with autoboot do. " +
+        `${AutobootNote} Reports cancelled_typing if an interrupted type_input had to be dropped first.`,
     {
         session_id: z.string().describe("Session ID from create_machine"),
         ...DiscParams,
     },
     async ({ session_id, image_path, image_ref }) => {
         const session = requireSession(session_id);
-        const { name, ignored } = await session.loadDiscImage(mediaRef({ image_path, image_ref }));
-        const booted = await autobootMachine(session);
-        return {
-            content: [{ type: "text", text: JSON.stringify({ disc: name, booting: true, ignored, ...booted }) }],
-        };
+        const booted = await autobootMachine(session, { ref: mediaRef({ image_path, image_ref }) });
+        return { content: [{ type: "text", text: JSON.stringify({ booting: true, ...booted }) }] };
     },
 );
 
@@ -1176,8 +1238,7 @@ tool(
         try {
             await session.initialise();
             await session.boot(30);
-            const { name, ignored } = await session.loadDiscImage(ref);
-            await autobootMachine(session);
+            const { disc: name, ignored } = await autobootMachine(session, { ref });
             await session.runFor(secondsOfCycles(model, timeout_secs));
             const output = session.drainOutput();
 
@@ -1555,7 +1616,7 @@ const ReplayNote =
     "Replays the history the session keeps (see the history tool) from a snapshot before where it lands. " +
     "It replays text from type_input, but cannot go back past something no replay can repeat: a load_basic, a " +
     "disc or tape change, a write to a disc, a write_memory with bank or shadow, a read_memory of a device " +
-    "register, or the cassette motor running, and an Econet machine keeps no history; reset (hard) and " +
+    "register, or the cassette motor running, and an Econet or VDFS machine keeps no history; reset (hard) and " +
     "restore_state start the history afresh. While type_input is still typing (a breakpoint stopped it part way) " +
     "it refuses: run on to finish the text (after a restore_state, running on drops it instead), or " +
     "release_all_keys to drop it. When it cannot go back, " +
@@ -1667,13 +1728,55 @@ tool(
     },
 );
 
+/** A traced instruction's text, disassembled from its bytes as they were when it ran. */
+function tracedInstruction(cpu, { address, bytes }) {
+    const reader = cpu.disassembler.reading((at) => {
+        const offset = (at - address) & 0xffff;
+        return offset < bytes.length ? bytes[offset] : cpu.peekmem(at);
+    });
+    return reader.disassemble(address, true)[0];
+}
+
+tool(
+    "trace",
+    "The last instructions the machine ran before now, and the IRQs and NMIs it took between them, oldest " +
+        "first, found by replaying the history the session keeps and leaving the machine as it was. Each entry " +
+        "has cycles_ago, addressHex, the instruction as it was when it ran (or 'IRQ taken', with addressHex " +
+        "where it returns to), and A, X, Y, S and P as it began. Fewer than count come back only where the " +
+        `history goes no further, and stopped_by then says why. ${ReplayNote}`,
+    {
+        session_id: z.string().describe("Session ID from create_machine"),
+        count: z.number().int().min(1).max(TraceDepth).default(20).describe("How many entries to give"),
+    },
+    async ({ session_id, count }) => {
+        const session = requireSession(session_id);
+        const { refusal, entries, stoppedBy } = session.trace(count);
+        if (refusal) return { content: [{ type: "text", text: JSON.stringify({ refusal }) }] };
+        const cpu = session._machine.processor;
+        const now = session.elapsedCycles;
+        const trace = entries.map((entry) => ({
+            cycles_ago: now - entry.cycle,
+            addressHex: hexAddress(entry.address),
+            instruction:
+                entry.kind === "instruction" ? tracedInstruction(cpu, entry) : `${entry.kind.toUpperCase()} taken`,
+            a: entry.a,
+            x: entry.x,
+            y: entry.y,
+            s: entry.s,
+            p: entry.p,
+        }));
+        const result = { entries: trace, ...(stoppedBy && { stopped_by: stoppedBy }) };
+        return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    },
+);
+
 tool(
     "history",
-    "See, or set, how much history the session keeps for step_back, step_back_out, reverse_continue and " +
-        `who_wrote. Each machine starts keeping what the jsbeeb page keeps: ${PageHistory.recent} recent ` +
+    "See, or set, how much history the session keeps for step_back, step_back_out, reverse_continue, " +
+        `who_wrote and trace. Each machine starts keeping what the jsbeeb page keeps: ${PageHistory.recent} recent ` +
         `snapshots, at most one a frame, and ${PageHistory.seconds} more, at most one a second, each about ` +
         "130KB on a Master to 200KB on a B (65KB more with a tube); keeping them slows a run somewhat. An " +
-        "Econet machine keeps none, and refuses to start. Give recent or seconds to change it (both 0 turns " +
+        "Econet or VDFS machine keeps none, and refuses to start. Give recent or seconds to change it (both 0 turns " +
         "history off; a lone ring of 1 holds only the newest snapshot, which leaves a step back nothing to " +
         "start from), which forgets the history kept so far. Reports the sizes, how many snapshots there are, " +
         "and how far back the oldest reaches.",
@@ -1697,8 +1800,12 @@ tool(
     async ({ session_id, recent, seconds }) => {
         const session = requireSession(session_id);
         if (recent !== undefined || seconds !== undefined) {
-            if (fittings.get(session).econet && (recent || seconds)) {
-                throw new Error("An Econet machine keeps no history, as no replay can repeat the network");
+            const { econet, vdfs } = fittings.get(session);
+            if ((econet || vdfs) && (recent || seconds)) {
+                throw new Error(
+                    `${econet ? "An Econet" : "A VDFS"} machine keeps no history, as no replay can repeat ` +
+                        `the ${econet ? "network" : "folder"}`,
+                );
             }
             const kept = session.historyState();
             session.keepHistory({ recent: recent ?? kept.recent, seconds: seconds ?? kept.seconds });
@@ -1811,7 +1918,9 @@ tool(
         "(read and write breakpoints stop after their instruction has run). The " +
         "target session need not be the one the state was saved from, so a state " +
         "can be restored into several machines to run from the same start point, " +
-        "but it must be the same model with the same tube, Econet, station number and VideoNuLA. " +
+        "but it must be the same model with the same tube, Econet, station number, VideoNuLA, teletext " +
+        "adaptor and CPU multiplier, and serve a VDFS folder if and only if the saved one did (the folder " +
+        "itself may differ); a restore puts VDFS back as a break does, so *VDFS is needed again. " +
         "Sideways ROMs come with the state, replacing the target's own.",
     {
         session_id: z.string().describe("Session ID to restore into"),
