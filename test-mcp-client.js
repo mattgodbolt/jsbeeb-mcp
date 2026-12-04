@@ -305,6 +305,10 @@ async function main() {
     const regs = JSON.parse(textContent(regsResult));
     ok("has PC register", typeof regs.pc === "number");
     ok("has pcHex", regs.pcHex.startsWith("0x"));
+    ok(
+        "has the status register as a byte",
+        Number.isInteger(regs.p) && regs.pHex === `0x${regs.p.toString(16).toUpperCase().padStart(2, "0")}`,
+    );
 
     // inspect_hardware
     const inspect = async (args) => JSON.parse(textContent(await callTool(client, "inspect_hardware", args)));
