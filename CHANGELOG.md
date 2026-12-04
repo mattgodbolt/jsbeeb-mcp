@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.8.1](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.8.0...v4.8.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **deps:** update jsbeeb to 2.28.3 ([#81](https://github.com/mattgodbolt/jsbeeb-mcp/issues/81)) ([a19fc4b](https://github.com/mattgodbolt/jsbeeb-mcp/commit/a19fc4b6c6b893b8909e6e93edd96e4bbf51ba26))
+
 ## [4.8.0](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.7.0...v4.8.0) (2026-11-29)
 
 
