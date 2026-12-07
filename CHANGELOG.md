@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.9.0](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.8.1...v4.9.0) (2026-12-07)
+
+
+### Features
+
+* adopt jsbeeb 2.30.0: co-processor choice, CMOS bytes, page snapshot files ([#86](https://github.com/mattgodbolt/jsbeeb-mcp/issues/86)) ([a5d0fc8](https://github.com/mattgodbolt/jsbeeb-mcp/commit/a5d0fc81c365ecc549336bc8976a8d9a78a7325e))
+
+
+### Bug Fixes
+
+* save_snapshot_file reports the bytes it wrote, gzipped or not ([#88](https://github.com/mattgodbolt/jsbeeb-mcp/issues/88)) ([1a6222e](https://github.com/mattgodbolt/jsbeeb-mcp/commit/1a6222e1aa96a1c26497dd9f8555ff264d9058a6))
+
 ## [4.8.1](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.8.0...v4.8.1) (2026-12-04)
 
 
