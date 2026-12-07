@@ -863,7 +863,56 @@ async function main() {
     const afterDelete = JSON.parse(textContent(await callTool(client, "list_states", {})));
     ok("delete_state removes it", !afterDelete.states.some((s) => s.state_id === state_id));
 
+    // --- page snapshot files ---
+    console.log("\n--- save_snapshot_file / load_snapshot_file ---");
+    const snapshotDir = mkdtempSync(join(tmpdir(), "jsbeeb-mcp-snapshot-"));
+    const snapshotPath = join(snapshotDir, "a-is-42.json");
+    await runBasicLine(sid4, "A%=42");
+    await callTool(client, "save_snapshot_file", { session_id: sid4, path: snapshotPath });
+    ok(
+        "save_snapshot_file writes the page's format",
+        JSON.parse(readFileSync(snapshotPath, "utf8")).format === "jsbeeb-snapshot",
+    );
+    await runBasicLine(sid4, "A%=99");
+    await callTool(client, "load_snapshot_file", { session_id: sid5, path: snapshotPath });
+    ok("load_snapshot_file puts the saved machine back", (await runBasicLine(sid5, "PRINT A%")).includes("42"));
+    const gzippedPath = join(snapshotDir, "a-is-42.json.gz");
+    await callTool(client, "save_snapshot_file", { session_id: sid5, path: gzippedPath });
+    await runBasicLine(sid5, "A%=7");
+    await callTool(client, "load_snapshot_file", { session_id: sid5, path: gzippedPath });
+    ok(
+        "a .gz path gives the page's gzipped file, which loads back",
+        readFileSync(gzippedPath)[0] === 0x1f && (await runBasicLine(sid5, "PRINT A%")).includes("42"),
+    );
+    const fileIntoMaster = await client.callTool({
+        name: "load_snapshot_file",
+        arguments: { session_id: masterSid, path: snapshotPath },
+    });
+    ok("a B's snapshot file will not load into a Master", fileIntoMaster.isError === true);
+    rmSync(snapshotDir, { recursive: true });
+
     for (const id of [sid4, sid5, masterSid]) await callTool(client, "destroy_machine", { session_id: id });
+
+    // --- CMOS ---
+    console.log("\n--- cmos ---");
+    const CmosByte = 45;
+    const cmosSid = JSON.parse(
+        textContent(
+            await callTool(client, "create_machine", { model: "Master", cmos: [{ byte: CmosByte, value: 0xa5 }] }),
+        ),
+    ).session_id;
+    // OSBYTE 161 reads a CMOS byte into Y.
+    const cmosRead = await runBasicLine(cmosSid, `A%=161:X%=${CmosByte}:PRINT ~(USR&FFF4 AND &FF0000) DIV &10000`);
+    ok("cmos sets a Master's CMOS byte before it starts", cmosRead.includes("A5"));
+    await callTool(client, "destroy_machine", { session_id: cmosSid });
+    const cmosOnB = await client.callTool({
+        name: "create_machine",
+        arguments: { model: "B-DFS1.2", cmos: [{ byte: CmosByte, value: 1 }] },
+    });
+    ok("a B, which has no CMOS, refuses cmos", cmosOnB.isError === true);
+    const compact = JSON.parse(textContent(await callTool(client, "create_machine", { model: "MasterCompact" })));
+    ok("a Master Compact boots to BASIC", compact.boot_output.screenText.includes("BASIC"));
+    await callTool(client, "destroy_machine", { session_id: compact.session_id });
 
     // --- Tape ---
     console.log("\n--- tape ---");
@@ -1302,8 +1351,20 @@ async function main() {
     });
     ok(
         "a tube state will not restore into a machine without one",
-        intoNoTube.isError === true && textContent(intoNoTube).includes("tube true there, false here"),
+        intoNoTube.isError === true && textContent(intoNoTube).includes("tube Tube65C102 there, false here"),
     );
+    const otherTubeSid = JSON.parse(
+        textContent(await callTool(client, "create_machine", { model: "Master", tube: "Tube65C02" })),
+    ).session_id;
+    const intoOtherTube = await client.callTool({
+        name: "restore_state",
+        arguments: { session_id: otherTubeSid, state_id: tubeState },
+    });
+    ok(
+        "a Master can be fitted with the B's 65C02, and a Turbo state will not restore into it",
+        intoOtherTube.isError === true && textContent(intoOtherTube).includes("tube Tube65C102 there, Tube65C02 here"),
+    );
+    await callTool(client, "destroy_machine", { session_id: otherTubeSid });
     await callTool(client, "delete_state", { state_id: tubeState });
     await callTool(client, "destroy_machine", { session_id: tubeSid });
     await callTool(client, "delete_state", { state_id: netState });

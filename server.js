@@ -32,9 +32,12 @@ import { ATOM } from "jsbeeb/src/keymap-atom.js";
 import { DefaultStationId, FileServerStationId } from "jsbeeb/src/econet.js";
 import { PageHistory } from "jsbeeb/src/replay.js";
 import { TraceDepth } from "jsbeeb/src/instruction-trace.js";
+import { CoProcessor, coProcessorModelFor } from "jsbeeb/src/models.js";
+import { snapshotFromJSON, snapshotToJSON } from "jsbeeb/src/snapshot.js";
 import { AssertionError } from "node:assert";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
 
 // stdout is the JSON-RPC channel, and jsbeeb logs with console.log.
@@ -495,11 +498,12 @@ tool(
         model: z.enum(ModelNames).default("B-DFS1.2").describe(ModelDescription),
         boot_timeout_secs: z.number().default(30).describe("Max seconds of emulated time to wait for the boot prompt"),
         tube: z
-            .boolean()
+            .union([z.boolean(), z.enum(Object.values(CoProcessor))])
             .default(false)
             .describe(
-                "Attach the second processor this model was sold with: a 3MHz 65C02 for a BBC B, " +
-                    "or the 4MHz 65C102 Turbo board for a Master",
+                "Attach a second processor: true for the one this model was sold with (a 3MHz 65C02 for a BBC B, " +
+                    `the 4MHz 65C102 Turbo board for a Master), or "${CoProcessor.tube6502}" or ` +
+                    `"${CoProcessor.turbo65c102}" to choose. Not on the Atom`,
             ),
         econet: z
             .boolean()
@@ -571,6 +575,23 @@ tool(
                     "fittings fill, or one named twice. A sideways RAM bank takes the image as its contents. " +
                     "Not on the Atom",
             ),
+        cmos: z
+            .array(
+                z.object({
+                    byte: z
+                        .number()
+                        .int()
+                        .min(0)
+                        .describe("The byte's number as *CONFIGURE's CMOS map numbers it, from 0"),
+                    value: z.number().int().min(0).max(255),
+                }),
+            )
+            .optional()
+            .describe(
+                "On a Master or Master Compact, CMOS (on the Compact, EEPROM) bytes to set before the machine " +
+                    "first starts, over the model's defaults; Econet's station number goes over these. Fails for " +
+                    "a byte the chip does not have, or on any other model",
+            ),
     },
     async ({
         model,
@@ -584,8 +605,10 @@ tool(
         vdfs_folder,
         extra_roms,
         bank_roms,
+        cmos,
     }) => {
-        const { isAtom } = findModel(model);
+        const modelSpec = findModel(model);
+        const { isAtom } = modelSpec;
         if (econet && isAtom) throw new Error("The Atom has no Econet");
         if (video_nula && isAtom) throw new Error("The Atom has no video ULA to replace with a VideoNuLA");
         if (teletext_adaptor && isAtom) throw new Error("The Atom has no teletext adaptor");
@@ -603,10 +626,11 @@ tool(
             vdfsFolder: vdfs_folder,
             extraRoms: extra_roms,
             bankRoms: bank_roms,
+            ...(cmos && { cmos: { initial: Object.fromEntries(cmos.map(({ byte, value }) => [byte, value])) } }),
         });
         const vdfs = vdfs_folder !== undefined;
         fittings.set(session, {
-            tube,
+            tube: coProcessorModelFor(modelSpec, tube)?.name ?? false,
             econet,
             station_id: econet ? (station_id ?? DefaultStationId) : undefined,
             video_nula,
@@ -905,7 +929,7 @@ tool(
         "register cannot promise (reading a VIA's port register clears its interrupt flags). Gives each " +
         "device's registers by their datasheet names, plus what its debugger panel draws: both VIAs " +
         "(sysvia, uservia: ORA, ORB, DDRA, DDRB, IRA, IRB, the port pins, T1 and T2 counters and latches, " +
-        "SR, ACR, PCR, IFR, IER), crtc, ula, nula, sound, fdc, acia, serial, adc, tube, cmos and paging " +
+        "SR, ACR, PCR, IFR, IER), crtc, ula, nula, sound, fdc, acia, serial, adc (not on the Master Compact), tube, cmos and paging " +
         "(ROMSEL, the paged bank and a Master's ACCCON). An Atom has via and ppia. Leave device out for " +
         "everything the machine has; name one for just that. An unknown device is refused, naming the " +
         "devices this machine has.",
@@ -1999,6 +2023,68 @@ tool(
     async ({ state_id }) => {
         if (!states.delete(state_id)) throw new Error(`No state with id "${state_id}".`);
         return { content: [{ type: "text", text: `State ${state_id} deleted` }] };
+    },
+);
+
+const GzipMagic = [0x1f, 0x8b];
+
+tool(
+    "save_snapshot_file",
+    "Save the whole machine to a file in the format jsbeeb's web page saves and loads, so the page can carry " +
+        "on from where this session is, or another session can with load_snapshot_file. A disc loaded by " +
+        "image_ref is named by it, and one loaded by image_path is carried whole. Not on the Atom.",
+    {
+        session_id: z.string().describe("Session ID from create_machine"),
+        path: z
+            .string()
+            .describe("Absolute path to write the file to: one ending .gz is gzipped, as the page saves it (.json.gz)"),
+    },
+    async ({ session_id, path: filePath }) => {
+        const session = requireSession(session_id);
+        if (!isAbsolute(filePath)) throw new Error(`path must be an absolute path, not "${filePath}"`);
+        const json = snapshotToJSON(session.saveSnapshot());
+        writeFileSync(filePath, filePath.endsWith(".gz") ? gzipSync(json) : json);
+        return {
+            content: [
+                {
+                    type: "text",
+                    text: JSON.stringify({ path: filePath, model: session.modelName, bytes: json.length }),
+                },
+            ],
+        };
+    },
+);
+
+tool(
+    "load_snapshot_file",
+    "Put a session back to a file from save_snapshot_file or saved by jsbeeb's web page. The discs it names " +
+        "are loaded first (a disc only the page can reach, such as one from its browser storage, must already " +
+        "be in the drive), and the saved state goes over them. The file must come from the same model with the " +
+        "same co-processor; other fittings (Econet, VideoNuLA, teletext adaptor) are not checked. The history " +
+        "starts afresh, breakpoints carry on, and pending output is dropped. Not on the Atom.",
+    {
+        session_id: z.string().describe("Session ID to load into"),
+        path: z.string().describe("Absolute path of the snapshot file, plain or gzipped (the page saves .json.gz)"),
+    },
+    async ({ session_id, path: filePath }) => {
+        const session = requireSession(session_id);
+        if (!isAbsolute(filePath)) throw new Error(`path must be an absolute path, not "${filePath}"`);
+        const bytes = readFileSync(filePath);
+        const isGzip = bytes[0] === GzipMagic[0] && bytes[1] === GzipMagic[1];
+        await session.loadSnapshot(snapshotFromJSON((isGzip ? gunzipSync(bytes) : bytes).toString("utf8")));
+        const regs = session.registers();
+        return {
+            content: [
+                {
+                    type: "text",
+                    text: JSON.stringify({
+                        path: filePath,
+                        pcHex: hexAddress(regs.pc),
+                        frame_count: session.frameCount,
+                    }),
+                },
+            ],
+        };
     },
 );
 
