@@ -37,6 +37,7 @@ import { snapshotFromJSON, snapshotToJSON } from "jsbeeb/src/snapshot.js";
 import { AssertionError } from "node:assert";
 import { readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
 
 // stdout is the JSON-RPC channel, and jsbeeb logs with console.log.
@@ -2025,6 +2026,8 @@ tool(
     },
 );
 
+const GzipMagic = [0x1f, 0x8b];
+
 tool(
     "save_snapshot_file",
     "Save the whole machine to a file in the format jsbeeb's web page saves and loads, so the page can carry " +
@@ -2032,13 +2035,15 @@ tool(
         "image_ref is named by it, and one loaded by image_path is carried whole. Not on the Atom.",
     {
         session_id: z.string().describe("Session ID from create_machine"),
-        path: z.string().describe("Absolute path to write the file to, conventionally ending .json"),
+        path: z
+            .string()
+            .describe("Absolute path to write the file to: one ending .gz is gzipped, as the page saves it (.json.gz)"),
     },
     async ({ session_id, path: filePath }) => {
         const session = requireSession(session_id);
         if (!isAbsolute(filePath)) throw new Error(`path must be an absolute path, not "${filePath}"`);
         const json = snapshotToJSON(session.saveSnapshot());
-        writeFileSync(filePath, json);
+        writeFileSync(filePath, filePath.endsWith(".gz") ? gzipSync(json) : json);
         return {
             content: [
                 {
@@ -2059,12 +2064,14 @@ tool(
         "starts afresh, breakpoints carry on, and pending output is dropped. Not on the Atom.",
     {
         session_id: z.string().describe("Session ID to load into"),
-        path: z.string().describe("Absolute path of the snapshot file"),
+        path: z.string().describe("Absolute path of the snapshot file, plain or gzipped (the page saves .json.gz)"),
     },
     async ({ session_id, path: filePath }) => {
         const session = requireSession(session_id);
         if (!isAbsolute(filePath)) throw new Error(`path must be an absolute path, not "${filePath}"`);
-        await session.loadSnapshot(snapshotFromJSON(readFileSync(filePath, "utf8")));
+        const bytes = readFileSync(filePath);
+        const isGzip = bytes[0] === GzipMagic[0] && bytes[1] === GzipMagic[1];
+        await session.loadSnapshot(snapshotFromJSON((isGzip ? gunzipSync(bytes) : bytes).toString("utf8")));
         const regs = session.registers();
         return {
             content: [

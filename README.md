@@ -322,7 +322,9 @@ the target's own.
 To carry a machine to or from jsbeeb's web page, use `save_snapshot_file` and
 `load_snapshot_file` instead: they write and read the page's own save file. A
 disc loaded by `image_ref` is named in it by that reference, so the page can
-fetch it again; one loaded by `image_path` is carried whole.
+fetch it again; one loaded by `image_path` is carried whole. The page saves
+gzipped `.json.gz` files; `load_snapshot_file` takes those or plain JSON, and
+`save_snapshot_file` gzips when the path ends `.gz`.
 
 ### Composable keyboard control
 

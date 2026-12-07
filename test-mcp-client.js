@@ -876,6 +876,14 @@ async function main() {
     await runBasicLine(sid4, "A%=99");
     await callTool(client, "load_snapshot_file", { session_id: sid5, path: snapshotPath });
     ok("load_snapshot_file puts the saved machine back", (await runBasicLine(sid5, "PRINT A%")).includes("42"));
+    const gzippedPath = join(snapshotDir, "a-is-42.json.gz");
+    await callTool(client, "save_snapshot_file", { session_id: sid5, path: gzippedPath });
+    await runBasicLine(sid5, "A%=7");
+    await callTool(client, "load_snapshot_file", { session_id: sid5, path: gzippedPath });
+    ok(
+        "a .gz path gives the page's gzipped file, which loads back",
+        readFileSync(gzippedPath)[0] === 0x1f && (await runBasicLine(sid5, "PRINT A%")).includes("42"),
+    );
     const fileIntoMaster = await client.callTool({
         name: "load_snapshot_file",
         arguments: { session_id: masterSid, path: snapshotPath },
