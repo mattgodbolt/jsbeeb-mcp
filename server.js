@@ -2043,12 +2043,13 @@ tool(
         const session = requireSession(session_id);
         if (!isAbsolute(filePath)) throw new Error(`path must be an absolute path, not "${filePath}"`);
         const json = snapshotToJSON(session.saveSnapshot());
-        writeFileSync(filePath, filePath.endsWith(".gz") ? gzipSync(json) : json);
+        const contents = filePath.endsWith(".gz") ? gzipSync(json) : Buffer.from(json);
+        writeFileSync(filePath, contents);
         return {
             content: [
                 {
                     type: "text",
-                    text: JSON.stringify({ path: filePath, model: session.modelName, bytes: json.length }),
+                    text: JSON.stringify({ path: filePath, model: session.modelName, bytes: contents.length }),
                 },
             ],
         };

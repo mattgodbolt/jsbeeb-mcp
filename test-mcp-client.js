@@ -868,7 +868,9 @@ async function main() {
     const snapshotDir = mkdtempSync(join(tmpdir(), "jsbeeb-mcp-snapshot-"));
     const snapshotPath = join(snapshotDir, "a-is-42.json");
     await runBasicLine(sid4, "A%=42");
-    await callTool(client, "save_snapshot_file", { session_id: sid4, path: snapshotPath });
+    const savedPlain = JSON.parse(
+        textContent(await callTool(client, "save_snapshot_file", { session_id: sid4, path: snapshotPath })),
+    );
     ok(
         "save_snapshot_file writes the page's format",
         JSON.parse(readFileSync(snapshotPath, "utf8")).format === "jsbeeb-snapshot",
@@ -877,7 +879,13 @@ async function main() {
     await callTool(client, "load_snapshot_file", { session_id: sid5, path: snapshotPath });
     ok("load_snapshot_file puts the saved machine back", (await runBasicLine(sid5, "PRINT A%")).includes("42"));
     const gzippedPath = join(snapshotDir, "a-is-42.json.gz");
-    await callTool(client, "save_snapshot_file", { session_id: sid5, path: gzippedPath });
+    const savedGzipped = JSON.parse(
+        textContent(await callTool(client, "save_snapshot_file", { session_id: sid5, path: gzippedPath })),
+    );
+    ok(
+        "save_snapshot_file reports the bytes it wrote, plain or gzipped",
+        [savedPlain, savedGzipped].every(({ path, bytes }) => bytes === readFileSync(path).length),
+    );
     await runBasicLine(sid5, "A%=7");
     await callTool(client, "load_snapshot_file", { session_id: sid5, path: gzippedPath });
     ok(
