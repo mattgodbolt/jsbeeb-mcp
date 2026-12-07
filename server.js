@@ -493,10 +493,19 @@ function tool(name, description, schema, handler) {
 tool(
     "create_machine",
     "Boot one of the machines jsbeeb emulates and return a session ID for use with all other tools. " +
-        "The machine runs until the BASIC prompt before this call returns.",
+        "The machine runs until the BASIC prompt before this call returns, unless wait_for_prompt is false.",
     {
         model: z.enum(ModelNames).default("B-DFS1.2").describe(ModelDescription),
         boot_timeout_secs: z.number().default(30).describe("Max seconds of emulated time to wait for the boot prompt"),
+        wait_for_prompt: z
+            .boolean()
+            .default(true)
+            .describe(
+                "Run the machine to its prompt before returning, failing (and keeping no machine) if it gets " +
+                    "none within boot_timeout_secs. With false, return at power-on with nothing run, for a " +
+                    "machine that may stop short of a prompt: run_for_cycles, run_until_prompt, screenshot and " +
+                    "reset take it from there",
+            ),
         tube: z
             .union([z.boolean(), z.enum(Object.values(CoProcessor))])
             .default(false)
@@ -596,6 +605,7 @@ tool(
     async ({
         model,
         boot_timeout_secs,
+        wait_for_prompt,
         tube,
         econet,
         station_id,
@@ -641,7 +651,18 @@ tool(
         await session.initialise();
         // No replay can repeat a network or a host folder, so such a machine keeps no history to pay for.
         if (!econet && !vdfs) session.keepHistory(PageHistory);
-        const bootOutput = await session.boot(boot_timeout_secs);
+        let bootOutput;
+        if (wait_for_prompt) {
+            try {
+                bootOutput = await session.boot(boot_timeout_secs);
+            } catch (error) {
+                throw new Error(
+                    `The ${model} did not boot to a prompt (${error.message}). With wait_for_prompt false, ` +
+                        "create_machine keeps the machine at power-on instead",
+                    { cause: error },
+                );
+            }
+        }
         const id = newSessionId();
         sessions.set(id, session);
         return {
@@ -651,7 +672,7 @@ tool(
                     text: JSON.stringify({
                         session_id: id,
                         model,
-                        boot_output: bootOutput,
+                        ...(wait_for_prompt && { boot_output: bootOutput }),
                     }),
                 },
             ],

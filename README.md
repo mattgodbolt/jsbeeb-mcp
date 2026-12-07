@@ -191,6 +191,12 @@ work on a session `create_machine` returns. Calls that name the same
 | `list_states`           | List saved states, newest first                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `delete_state`          | Discard a saved state and free its memory                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
+`create_machine` runs the machine to its prompt before it returns, and fails if
+it gets none within `boot_timeout_secs`. For a machine that may never reach one,
+such as one running an OS under test, `wait_for_prompt: false` returns it at
+power-on instead, with nothing run, for `run_for_cycles`, `run_until_prompt`,
+`screenshot` and `reset` to take from there.
+
 ### Sideways ROMs
 
 `create_machine` fits extra sideways ROMs on any BBC model. `extra_roms` is a
