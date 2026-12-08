@@ -956,6 +956,206 @@ async function main() {
     const noTimeout = await client.callTool({ name: "create_machine", arguments: { boot_timeout_secs: 0 } });
     ok("a boot timeout of no time is refused", noTimeout.isError === true);
 
+    // --- Another OS ---
+    // Each image given is one jsbeeb ships with its banner and its ROMs' titles changed, so that what loads can be
+    // told from what the model would load anyway.
+    console.log("\n--- os ---");
+    const osFolder = mkdtempSync(join(tmpdir(), "jsbeeb-mcp-os-"));
+    const RomBankBytes = 16384;
+    const RomTitleOffset = 9;
+    const Changed = "X".charCodeAt(0);
+    const fileRef = (name, bytes) => {
+        const file = join(osFolder, name);
+        writeFileSync(file, bytes);
+        return pathToFileURL(file).href;
+    };
+    // The model's OS image changed, and its bank ROMs, numbered from the first bank the image fills.
+    function changedOs(modelName, banner) {
+        const romFile = new URL(`../public/roms/${findModel(modelName).os[0]}`, import.meta.resolve("jsbeeb"));
+        const image = Uint8Array.from(readFileSync(romFile));
+        image[Buffer.from(image.subarray(0, RomBankBytes)).indexOf(banner)] = Changed;
+        const firstBank = 16 - (image.length / RomBankBytes - 1);
+        const banks = [];
+        for (let bank = firstBank; bank < 16; bank++) {
+            const rom = image.subarray((bank - firstBank + 1) * RomBankBytes, (bank - firstBank + 2) * RomBankBytes);
+            rom[RomTitleOffset] = Changed;
+            banks.push({ bank, rom });
+        }
+        return { image, os: image.subarray(0, RomBankBytes), banks, banner: `X${banner.slice(1)}` };
+    }
+    const changedMaster = changedOs("Master", "Acorn MOS");
+    const masterOs = fileRef("mos320.rom", changedMaster.os);
+    const masterBankRoms = changedMaster.banks.map(({ bank, rom }) => ({ bank, rom: fileRef(`bank${bank}.rom`, rom) }));
+    const osMaster = JSON.parse(
+        textContent(
+            await callTool(client, "create_machine", { model: "Master", os: masterOs, bank_roms: masterBankRoms }),
+        ),
+    );
+    ok(
+        "a Master boots a 16K OS given, with its bank ROMs given",
+        osMaster.boot_output.screenText.includes(changedMaster.banner) &&
+            osMaster.boot_output.screenText.includes("XASIC"),
+    );
+    ok("which holds its utilities ROM in bank 15", (await romTitle(osMaster.session_id, 15, 8)) === "XERMINAL");
+    ok("and reports its idle address", osMaster.idle_address === 0xe7e6);
+
+    const changedCompact = changedOs("MasterCompact", "Acorn MOS");
+    const osCompact = JSON.parse(
+        textContent(
+            await callTool(client, "create_machine", {
+                model: "MasterCompact",
+                os: fileRef("mos510.rom", changedCompact.image),
+            }),
+        ),
+    );
+    ok(
+        "a Compact boots a whole 64K image given",
+        osCompact.boot_output.screenText.includes(changedCompact.banner) &&
+            osCompact.boot_output.screenText.includes("XASIC"),
+    );
+    ok("which fills its banks", (await romTitle(osCompact.session_id, 13, 10)) === "Xcorn ADFS");
+    ok("and reports its idle address", osCompact.idle_address === 0xe916);
+    await callTool(client, "destroy_machine", { session_id: osCompact.session_id });
+    const compactOsOnMaster = JSON.parse(
+        textContent(
+            await callTool(client, "create_machine", {
+                model: "Master",
+                os: fileRef("mos510-16k.rom", changedCompact.os),
+                wait_for_prompt: false,
+            }),
+        ),
+    );
+    ok("the idle address is found in the OS given, not the model's", compactOsOnMaster.idle_address === 0xe916);
+    await callTool(client, "destroy_machine", { session_id: compactOsOnMaster.session_id });
+
+    // A fitting's ROM goes in the highest bank left after those bank_roms names, so the utilities ROM keeps bank 15.
+    const fittedOs = { model: "Master", os: masterOs, bank_roms: masterBankRoms, wait_for_prompt: false };
+    const anfsAround = JSON.parse(textContent(await callTool(client, "create_machine", { ...fittedOs, econet: true })));
+    ok(
+        "with Econet, ANFS fits around a 16K OS's bank ROMs, in bank 8",
+        (await romTitle(anfsAround.session_id, 15, 8)) === "XERMINAL" &&
+            (await romTitle(anfsAround.session_id, 8, 8)) === "Acorn AN",
+    );
+    await callTool(client, "destroy_machine", { session_id: anfsAround.session_id });
+    const anfsNamed = JSON.parse(
+        textContent(
+            await callTool(client, "create_machine", {
+                ...fittedOs,
+                econet: true,
+                bank_roms: [...masterBankRoms, { bank: 3, rom: "master/anfs-4.25.rom" }],
+            }),
+        ),
+    );
+    ok(
+        "unless bank_roms names its file for a bank itself",
+        (await romTitle(anfsNamed.session_id, 3, 8)) === "Acorn AN" &&
+            (await romTitle(anfsNamed.session_id, 8, 8)) !== "Acorn AN",
+    );
+    await callTool(client, "destroy_machine", { session_id: anfsNamed.session_id });
+    const vdfsOsFolder = mkdtempSync(join(tmpdir(), "jsbeeb-mcp-os-vdfs-"));
+    const vdfsAround = JSON.parse(
+        textContent(await callTool(client, "create_machine", { ...fittedOs, vdfs_folder: vdfsOsFolder })),
+    );
+    ok(
+        "and so does VDFS",
+        (await romTitle(vdfsAround.session_id, 15, 8)) === "XERMINAL" &&
+            (await romTitle(vdfsAround.session_id, 8, 4)) === "VDFS",
+    );
+    await callTool(client, "destroy_machine", { session_id: vdfsAround.session_id });
+    rmSync(vdfsOsFolder, { recursive: true, force: true });
+
+    // A state keeps no OS, so it restores only into a machine given the same one.
+    const { state_id: osState, fitted: osFitted } = JSON.parse(
+        textContent(await callTool(client, "save_state", { session_id: osMaster.session_id })),
+    );
+    const [osListed] = JSON.parse(
+        textContent(await callTool(client, "list_states", { session_id: osMaster.session_id })),
+    ).states;
+    ok(
+        "save_state and list_states give the os among the fittings",
+        osFitted.os === masterOs && osListed.fitted.os === masterOs,
+    );
+    const plainMaster = JSON.parse(textContent(await callTool(client, "create_machine", { model: "Master" })));
+    const intoPlainOs = await client.callTool({
+        name: "restore_state",
+        arguments: { session_id: plainMaster.session_id, state_id: osState },
+    });
+    ok(
+        "a state from a machine given an OS will not restore into one with the model's",
+        intoPlainOs.isError === true && textContent(intoPlainOs).includes(`os ${masterOs} there, the model's own here`),
+    );
+    await callTool(client, "destroy_machine", { session_id: plainMaster.session_id });
+    const sameOs = JSON.parse(
+        textContent(
+            await callTool(client, "create_machine", {
+                model: "Master",
+                os: masterOs,
+                bank_roms: masterBankRoms,
+                wait_for_prompt: false,
+            }),
+        ),
+    );
+    await callTool(client, "restore_state", { session_id: sameOs.session_id, state_id: osState });
+    ok("but restores into one given the same", (await runBasicLine(sameOs.session_id, "PRINT 6*7")).includes("42"));
+    await callTool(client, "delete_state", { state_id: osState });
+    await callTool(client, "destroy_machine", { session_id: sameOs.session_id });
+
+    await callTool(client, "reset", { session_id: osMaster.session_id, hard: true });
+    const afterReset = JSON.parse(
+        textContent(await callTool(client, "run_until_prompt", { session_id: osMaster.session_id })),
+    );
+    ok("a power-on reset boots the OS given again", afterReset.screenText.includes(changedMaster.banner));
+    await callTool(client, "destroy_machine", { session_id: osMaster.session_id });
+
+    // BASIC's language entry, which the MOS runs on the way to the prompt, before it waits for a key.
+    const BasicEntry = 0x8000;
+    const bootCycles = async (args) => {
+        const { session_id, idle_address } = JSON.parse(textContent(await callTool(client, "create_machine", args)));
+        const { elapsed_cycles } = JSON.parse(textContent(await callTool(client, "read_registers", { session_id })));
+        await callTool(client, "destroy_machine", { session_id });
+        return { idle_address, elapsed_cycles };
+    };
+    const toPrompt = await bootCycles({ model: "Master" });
+    const toBasic = await bootCycles({ model: "Master", idle_address: BasicEntry });
+    ok(
+        "idle_address is where create_machine waits, ending the boot sooner",
+        toPrompt.idle_address === 0xe7e6 &&
+            toBasic.idle_address === BasicEntry &&
+            toBasic.elapsed_cycles < toPrompt.elapsed_cycles,
+    );
+
+    const bOs = changedOs("B-DFS1.2", "BBC Computer");
+    const bOsRef = fileRef("os12.rom", bOs.os);
+    const noIdle = await client.callTool({ name: "create_machine", arguments: { os: bOsRef } });
+    ok(
+        "a B's OS has no idle address to find, which create_machine says at once",
+        noIdle.isError === true &&
+            textContent(noIdle).includes("Can't find where the OS waits for a key") &&
+            textContent(noIdle).includes("idle_address"),
+    );
+    const bGiven = JSON.parse(
+        textContent(await callTool(client, "create_machine", { os: bOsRef, idle_address: 0xe581 })),
+    );
+    ok("given its idle address, a B boots the OS given", bGiven.boot_output.screenText.includes(bOs.banner));
+    await callTool(client, "destroy_machine", { session_id: bGiven.session_id });
+    const bUnbooted = JSON.parse(
+        textContent(await callTool(client, "create_machine", { os: bOsRef, wait_for_prompt: false })),
+    );
+    ok("without waiting, it makes the machine, knowing no idle address", !("idle_address" in bUnbooted));
+    const noIdlePrompt = await client.callTool({
+        name: "run_until_prompt",
+        arguments: { session_id: bUnbooted.session_id },
+    });
+    ok(
+        "and run_until_prompt on it fails at once",
+        noIdlePrompt.isError === true && textContent(noIdlePrompt).includes("Can't find where the OS waits for a key"),
+    );
+    await callTool(client, "destroy_machine", { session_id: bUnbooted.session_id });
+
+    const atomOs = await client.callTool({ name: "create_machine", arguments: { model: "Atom", os: bOsRef } });
+    ok("the Atom refuses os", atomOs.isError === true && textContent(atomOs).includes("cannot be replaced"));
+    rmSync(osFolder, { recursive: true, force: true });
+
     // --- Tape ---
     console.log("\n--- tape ---");
     const tapeSid = JSON.parse(textContent(await callTool(client, "create_machine", {}))).session_id;

@@ -203,16 +203,50 @@ there.
 `create_machine` fits extra sideways ROMs on any BBC model. `extra_roms` is a
 list of ROMs for the banks the model leaves free, highest first, passing over
 its sideways RAM; `bank_roms` puts each ROM in the bank it names, as
-`[{ "bank": 15, "rom": "ats-3.0.rom" }]`, before `extra_roms` fill the rest.
+`[{ "bank": 15, "rom": "ats-3.0.rom" }]`, before the fittings' ROMs and
+`extra_roms` fill the rest.
 A ROM is named as jsbeeb names one: a file under jsbeeb's own `roms` folder
 by its name there (`ats-3.0.rom`, `b1770/zADFS.ROM`), a `file:` URL for any
 other file on this machine (a bare path is looked for under that folder), an
 `http(s):` URL, or `github:owner/repo[@ref]/path`; a zip holding a `.rom` is
-opened. The machine is not created if a ROM does not fit: more `extra_roms`
-than free banks, or a `bank_roms` bank the model has no socket for (B-stock
-and B-MOS0.10 have four, banks 12 to 15), one its own ROMs or fittings fill,
-or one named twice. A sideways RAM bank takes the image as its contents. The
-Atom takes neither.
+opened. The machine is not created if a ROM does not fit: more `extra_roms` or
+fittings' ROMs than free banks, or a `bank_roms` bank the model has no socket
+for (B-stock and B-MOS0.10 have four, banks 12 to 15), one its OS or other ROMs
+fill, or one named twice. A sideways RAM bank takes the image as its contents.
+The Atom takes neither.
+
+### Another OS
+
+`create_machine`'s `os` runs an OS image in place of the model's, named as a ROM
+is. It is 16K, or 16K followed by ROMs for the top sideways banks, as jsbeeb's
+own are: a Master 128's whole image fills banks 9 to 15, a Compact's 13 to 15.
+The model's other ROMs still load below it, and `bank_roms` can fill any bank it
+leaves empty. A Master MOS build given as a 16K `os` leaves all of those banks
+empty. Give its ROMs for the banks they shipped in, as the MOS pages some of
+them by number: its utilities ROM in bank 15, and the bank holding its further
+code (14 for MOS 3.20, 9 for 3.50). The CMOS takes the language from bank 12 and
+the filing system from bank 9 by default; `cmos` can name others. A fitting's
+ROM (ANFS with Econet, ATS with the teletext adaptor, VDFS with a `vdfs_folder`)
+goes in the highest bank left after the banks `bank_roms` names, unless
+`bank_roms` names its file (`anfs-4.25.rom`, `ats-3.0.rom`) for a bank itself. A
+bank the image fills is refused to `bank_roms`. The OS should be of the model's
+family (a Master-series MOS on a Master or Compact): nothing checks it, and
+`flush_keyboard_buffer` looks for the keyboard buffer where the model's own OS
+keeps it. The Atom's OS cannot be replaced.
+
+`create_machine` and `run_until_prompt` wait for the prompt by watching for the
+OS's idle address, where it waits for a key. With `os` it is found in the image:
+every Master-series MOS waits with BCC, BIT &E6, BPL, and the address is the
+BIT's. Where it is not found, such as in a BBC B's OS, give it as `idle_address`
+(0xE581 for OS 1.20); without it `create_machine` fails at once, unless
+`wait_for_prompt` is false, and `run_until_prompt` fails on the machine it then
+makes. `create_machine` reports the address in use as `idle_address`. An OS
+under test may stop short of its prompt: create the machine with
+`wait_for_prompt: false` and take it from there.
+
+A saved state holds no OS, so `restore_state` puts a state only into a machine
+given the same `os` as the one it was saved from. jsbeeb's save files hold none
+either, and `load_snapshot_file` does not check it.
 
 ### Running to an address
 
@@ -322,9 +356,10 @@ they outlive the session they came from. The server holds at most 100 of them
 (roughly 0.4MB each) and refuses a further `save_state` rather than evicting one
 you may be about to restore. That is also what lets one state seed
 several machines: `restore_state` accepts any session of the same model,
-fitted the same way (tube, Econet, station number, VideoNuLA, teletext adaptor,
-CPU multiplier, and whether it serves a VDFS folder), so a single starting point can be run forward in parallel. Sideways ROMs come with the state, replacing
-the target's own.
+given the same `os` (named the same way) and fitted the same way (tube, Econet,
+station number, VideoNuLA, teletext adaptor, CPU multiplier, and whether it
+serves a VDFS folder), so a single starting point can be run forward in
+parallel. Sideways ROMs come with the state, replacing the target's own.
 
 To carry a machine to or from jsbeeb's web page, use `save_snapshot_file` and
 `load_snapshot_file` instead: they write and read the page's own save file. A
