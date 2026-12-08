@@ -218,16 +218,17 @@ The Atom takes neither.
 ### CMOS settings
 
 `create_machine`'s `cmos` sets bytes of a Master's CMOS RAM, or a Compact's
-EEPROM, before the machine first starts, over jsbeeb's defaults, as a list of
-`{ "byte": 5, "value": 233 }`. Bytes are numbered from 0 as the MOS numbers
-them: on the Compact that is the EEPROM's own address (0 to 127); on the Master
-it is the clock chip's RAM, which starts after its 14 clock registers (0 to 49).
-For example, byte 5 holds the default language ROM's bank in its top 4 bits and
-the filing system's in its bottom 4, so 233 (&E9) makes them banks 14 and 9;
-byte 10's bottom 3 bits are the default screen mode. `inspect_hardware`'s `cmos`
-shows the chip's contents (on the Master, all 64 of the clock chip's registers,
-so byte 0 is register 14). A byte the chip does not have, or `cmos` on a model
-with none, fails.
+EEPROM, before the machine first starts, over the model's defaults, as a list of
+`{ "byte": 5, "value": 233 }`; with `econet`, the station number goes over them.
+Bytes are numbered from 0 as the MOS numbers them: on the Compact that is the
+EEPROM's own address (0 to 127); on the Master it is the clock chip's RAM, which
+starts after its 14 clock registers (0 to 49). For example, byte 5 holds the
+default language ROM's bank in its top 4 bits and the filing system's in its
+bottom 4, so on a Master 233 (&E9) makes them banks 14 and 9; byte 10's bottom 3
+bits are the default screen mode. `inspect_hardware`'s `cmos` shows the chip's
+contents (on the Master, all 64 of the clock chip's registers, so byte 0 is
+register 14). A byte the chip does not have, or `cmos` on a model with none,
+fails.
 
 ### Another OS
 

@@ -913,23 +913,15 @@ async function main() {
     const cmosRead = await runBasicLine(cmosSid, `A%=161:X%=${CmosByte}:PRINT ~(USR&FFF4 AND &FF0000) DIV &10000`);
     ok("cmos sets a Master's CMOS byte before it starts", cmosRead.includes("A5"));
     await callTool(client, "destroy_machine", { session_id: cmosSid });
-    const cmosOnB = await client.callTool({
-        name: "create_machine",
-        arguments: { model: "B-DFS1.2", cmos: [{ byte: CmosByte, value: 1 }] },
-    });
-    ok("a B, which has no CMOS, refuses cmos", cmosOnB.isError === true);
-    for (const [label, args, reason] of [
-        ["an Atom, which has no CMOS, refuses cmos", { model: "Atom" }, "has no CMOS RAM or EEPROM"],
-        ["a Master refuses CMOS byte 50", { model: "Master", byte: 50 }, "There is no CMOS byte 50; they are 0 to 49"],
-        [
-            "a Compact refuses EEPROM byte 128",
-            { model: "MasterCompact", byte: 128 },
-            "There is no CMOS byte 128; they are 0 to 127",
-        ],
+    for (const [label, model, byte, reason] of [
+        ["a B, which has no CMOS, refuses cmos", "B-DFS1.2", CmosByte, "has no CMOS RAM or EEPROM"],
+        ["an Atom, which has no CMOS, refuses cmos", "Atom", CmosByte, "has no CMOS RAM or EEPROM"],
+        ["a Master refuses CMOS byte 50", "Master", 50, "There is no CMOS byte 50; they are 0 to 49"],
+        ["a Compact refuses EEPROM byte 128", "MasterCompact", 128, "There is no CMOS byte 128; they are 0 to 127"],
     ]) {
         const refused = await client.callTool({
             name: "create_machine",
-            arguments: { model: args.model, cmos: [{ byte: args.byte ?? CmosByte, value: 0 }] },
+            arguments: { model, cmos: [{ byte, value: 0 }] },
         });
         ok(`${label}, saying why`, refused.isError === true && textContent(refused).includes(reason));
     }
@@ -955,10 +947,14 @@ async function main() {
         ),
     );
     ok("a Master Compact boots to BASIC", compact.boot_output.screenText.includes("BASIC"));
+    // OSBYTE 135 gives the current screen mode in Y.
     ok(
-        "and *STATUS shows the mode its EEPROM was given",
-        /Mode +3\n/.test(await runBasicLine(compact.session_id, "*STATUS")),
+        "in the mode its EEPROM was given",
+        (await runBasicLine(compact.session_id, 'A%=135:PRINT "MODE";(USR&FFF4 AND &FF0000) DIV &10000')).includes(
+            "MODE3",
+        ),
     );
+    ok("and *STATUS shows that mode", /Mode +3\n/.test(await runBasicLine(compact.session_id, "*STATUS")));
     await callTool(client, "destroy_machine", { session_id: compact.session_id });
 
     // --- Creating a machine without waiting for its prompt ---
