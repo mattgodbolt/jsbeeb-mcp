@@ -656,9 +656,11 @@ tool(
             try {
                 bootOutput = await session.boot(boot_timeout_secs);
             } catch (error) {
+                // How the run says it ended without reaching the prompt.
+                if (!(error instanceof AssertionError)) throw error;
                 throw new Error(
-                    `The ${model} did not boot to a prompt (${error.message}). With wait_for_prompt false, ` +
-                        "create_machine keeps the machine at power-on instead",
+                    `The ${model} reached no prompt in ${boot_timeout_secs} emulated seconds. With ` +
+                        "wait_for_prompt false, create_machine keeps the machine at power-on instead",
                     { cause: error },
                 );
             }

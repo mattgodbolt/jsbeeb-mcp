@@ -950,7 +950,7 @@ async function main() {
     ok(
         "a machine that reaches no prompt in time fails, pointing at wait_for_prompt",
         shortBoot.isError === true &&
-            textContent(shortBoot).includes("did not boot to a prompt") &&
+            textContent(shortBoot).includes("reached no prompt in 0.01 emulated seconds") &&
             textContent(shortBoot).includes("wait_for_prompt false"),
     );
     const shortBootKept = JSON.parse(
