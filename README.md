@@ -221,27 +221,32 @@ is. It is 16K, or 16K followed by ROMs for the top sideways banks, as jsbeeb's
 own are: a Master 128's whole image fills banks 9 to 15, a Compact's 13 to 15.
 The model's other ROMs still load below it, and `bank_roms` can fill any bank it
 leaves empty. A Master MOS build given as a 16K `os` leaves all of those banks
-empty, so its utilities ROM goes in bank 15 and its language and filing system
-in the banks the CMOS names (by default BASIC in 12 and the DFS in 9; `cmos` can
-name others). With Econet, ANFS takes bank 15 first unless `bank_roms` names it
-for another bank. A bank the image fills is refused to `bank_roms`. The OS
-should be of the model's family (a Master-series MOS on a Master or Compact):
-nothing checks it, and `flush_keyboard_buffer` looks for the keyboard buffer
-where the model's own OS keeps it. The Atom's OS cannot be replaced.
+empty. Give its ROMs for the banks they shipped in, as the MOS pages some of
+them by number: its utilities ROM in bank 15, and the bank holding its further
+code (14 for MOS 3.20, 9 for 3.50). The CMOS takes the language from bank 12 and
+the filing system from bank 9 by default; `cmos` can name others. A fitting's
+ROM takes the highest free bank first, which after a 16K OS is 15: ANFS with
+Econet and ATS with the teletext adaptor, unless `bank_roms` names their files
+(`anfs-4.25.rom`, `ats-3.0.rom`) for another bank, and VDFS always, so a 16K
+Master OS cannot have a `vdfs_folder`. A bank the image fills is refused to
+`bank_roms`. The OS should be of the model's family (a Master-series MOS on a
+Master or Compact): nothing checks it, and `flush_keyboard_buffer` looks for the
+keyboard buffer where the model's own OS keeps it. The Atom's OS cannot be
+replaced.
 
 `create_machine` and `run_until_prompt` wait for the prompt by watching for the
 OS's idle address, where it waits for a key. With `os` it is found in the image:
 every Master-series MOS waits with BCC, BIT &E6, BPL, and the address is the
 BIT's. Where it is not found, such as in a BBC B's OS, give it as `idle_address`
 (0xE581 for OS 1.20); without it `create_machine` fails at once, unless
-`wait_for_prompt` is false, and `run_until_prompt` fails on the machine that
+`wait_for_prompt` is false, and `run_until_prompt` fails on the machine it then
 makes. `create_machine` reports the address in use as `idle_address`. An OS
 under test may stop short of its prompt: create the machine with
 `wait_for_prompt: false` and take it from there.
 
-A saved state holds no OS, so `restore_state` puts one only into a machine given
-the same `os`. jsbeeb's save files hold none either, and `load_snapshot_file`
-does not check it.
+A saved state holds no OS, so `restore_state` puts a state only into a machine
+given the same `os` as the one it was saved from. jsbeeb's save files hold none
+either, and `load_snapshot_file` does not check it.
 
 ### Running to an address
 

@@ -983,20 +983,6 @@ async function main() {
         }
         return { image, os: image.subarray(0, RomBankBytes), banks, banner: `X${banner.slice(1)}` };
     }
-    const titleIn = async (session_id, bank, length) =>
-        String.fromCharCode(
-            ...JSON.parse(
-                textContent(
-                    await callTool(client, "read_memory", {
-                        session_id,
-                        address: 0x8000 + RomTitleOffset,
-                        length,
-                        bank,
-                    }),
-                ),
-            ).bytes,
-        );
-
     const changedMaster = changedOs("Master", "Acorn MOS");
     const masterOs = fileRef("mos320.rom", changedMaster.os);
     const masterBankRoms = changedMaster.banks.map(({ bank, rom }) => ({ bank, rom: fileRef(`bank${bank}.rom`, rom) }));
@@ -1010,7 +996,7 @@ async function main() {
         osMaster.boot_output.screenText.includes(changedMaster.banner) &&
             osMaster.boot_output.screenText.includes("XASIC"),
     );
-    ok("which holds its utilities ROM in bank 15", (await titleIn(osMaster.session_id, 15, 8)) === "XERMINAL");
+    ok("which holds its utilities ROM in bank 15", (await romTitle(osMaster.session_id, 15, 8)) === "XERMINAL");
     ok("and reports its idle address", osMaster.idle_address === 0xe7e6);
 
     const changedCompact = changedOs("MasterCompact", "Acorn MOS");
@@ -1027,7 +1013,7 @@ async function main() {
         osCompact.boot_output.screenText.includes(changedCompact.banner) &&
             osCompact.boot_output.screenText.includes("XASIC"),
     );
-    ok("which fills its banks", (await titleIn(osCompact.session_id, 13, 10)) === "Xcorn ADFS");
+    ok("which fills its banks", (await romTitle(osCompact.session_id, 13, 10)) === "Xcorn ADFS");
     ok("and reports its idle address", osCompact.idle_address === 0xe916);
     await callTool(client, "destroy_machine", { session_id: osCompact.session_id });
     const compactOsOnMaster = JSON.parse(
@@ -1063,10 +1049,20 @@ async function main() {
     );
     ok(
         "unless bank_roms names it for another bank",
-        (await titleIn(anfsNamed.session_id, 15, 8)) === "XERMINAL" &&
-            (await titleIn(anfsNamed.session_id, 8, 8)) === "Acorn AN",
+        (await romTitle(anfsNamed.session_id, 15, 8)) === "XERMINAL" &&
+            (await romTitle(anfsNamed.session_id, 8, 8)) === "Acorn AN",
     );
     await callTool(client, "destroy_machine", { session_id: anfsNamed.session_id });
+    const vdfsOsFolder = mkdtempSync(join(tmpdir(), "jsbeeb-mcp-os-vdfs-"));
+    const vdfsInBank15 = await client.callTool({
+        name: "create_machine",
+        arguments: { ...econetOs, econet: false, vdfs_folder: vdfsOsFolder, bank_roms: masterBankRoms },
+    });
+    ok(
+        "and VDFS takes bank 15 too, with no way to name it elsewhere",
+        vdfsInBank15.isError === true && textContent(vdfsInBank15).includes("which already holds vdfs.rom"),
+    );
+    rmSync(vdfsOsFolder, { recursive: true, force: true });
 
     // A state keeps no OS, so it restores only into a machine given the same one.
     const { state_id: osState, fitted: osFitted } = JSON.parse(
@@ -1123,7 +1119,9 @@ async function main() {
     const toBasic = await bootCycles({ model: "Master", idle_address: BasicEntry });
     ok(
         "idle_address is where create_machine waits, ending the boot sooner",
-        toBasic.idle_address === BasicEntry && toBasic.elapsed_cycles < toPrompt.elapsed_cycles,
+        toPrompt.idle_address === 0xe7e6 &&
+            toBasic.idle_address === BasicEntry &&
+            toBasic.elapsed_cycles < toPrompt.elapsed_cycles,
     );
 
     const bOs = changedOs("B-DFS1.2", "BBC Computer");

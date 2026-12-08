@@ -523,10 +523,14 @@ tool(
                 "An OS image to run in place of the model's, named as a ROM is (see bank_roms): 16K, or 16K " +
                     "followed by ROMs for the top sideways banks, as jsbeeb's own are (a Master 128's whole " +
                     "image fills banks 9 to 15, a Compact's 13 to 15). The model's other ROMs still load below " +
-                    "it, and bank_roms can fill a bank it leaves empty: a 16K Master OS leaves banks 9 to 15 " +
-                    "empty, so give its utilities ROM for bank 15 and its language and filing system for the " +
-                    "banks the CMOS names (BASIC in 12 and the DFS in 9 by default). With econet, ANFS takes " +
-                    "bank 15 first unless bank_roms names it for another bank. It should be of the model's " +
+                    "it, and bank_roms can fill a bank it leaves empty. A 16K Master OS leaves banks 9 to 15 " +
+                    "empty: give its ROMs for the banks they shipped in, as the MOS pages some by number (its " +
+                    "utilities ROM in 15, and the bank of its further code: 14 for MOS 3.20, 9 for 3.50), and " +
+                    "the CMOS takes the language from 12 and the filing system from 9 by default. A fitting's " +
+                    "ROM takes the highest free bank first, which is then 15: ANFS with econet and ATS with " +
+                    "teletext_adaptor unless bank_roms names their files (anfs-4.25.rom, ats-3.0.rom) for " +
+                    "another bank, and VDFS with vdfs_folder always, so a 16K Master OS cannot have VDFS. " +
+                    "It should be of the model's " +
                     "family (a Master-series MOS on a Master or Compact): nothing checks it, and " +
                     "flush_keyboard_buffer looks for the keyboard buffer where the model's own OS keeps it. " +
                     "Not on the Atom",
