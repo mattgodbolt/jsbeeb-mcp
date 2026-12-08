@@ -227,11 +227,12 @@ them by number: its utilities ROM in bank 15, and the bank holding its further
 code (14 for MOS 3.20, 9 for 3.50). The CMOS takes the language from bank 12 and
 the filing system from bank 9 by default; `cmos` can name others. A fitting's
 ROM (ANFS with Econet, ATS with the teletext adaptor, VDFS with a `vdfs_folder`)
-goes in the highest bank left after the banks `bank_roms` names. A bank the
-image fills is refused to `bank_roms`. The OS should be of the model's family (a Master-series MOS on a
-Master or Compact): nothing checks it, and `flush_keyboard_buffer` looks for the
-keyboard buffer where the model's own OS keeps it. The Atom's OS cannot be
-replaced.
+goes in the highest bank left after the banks `bank_roms` names, unless
+`bank_roms` names its file (`anfs-4.25.rom`, `ats-3.0.rom`) for a bank itself. A
+bank the image fills is refused to `bank_roms`. The OS should be of the model's
+family (a Master-series MOS on a Master or Compact): nothing checks it, and
+`flush_keyboard_buffer` looks for the keyboard buffer where the model's own OS
+keeps it. The Atom's OS cannot be replaced.
 
 `create_machine` and `run_until_prompt` wait for the prompt by watching for the
 OS's idle address, where it waits for a key. With `os` it is found in the image:

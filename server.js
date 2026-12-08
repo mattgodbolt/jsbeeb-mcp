@@ -526,13 +526,12 @@ tool(
                     "it, and bank_roms can fill a bank it leaves empty. A 16K Master OS leaves banks 9 to 15 " +
                     "empty: give its ROMs for the banks they shipped in, as the MOS pages some by number (its " +
                     "utilities ROM in 15, and the bank of its further code: 14 for MOS 3.20, 9 for 3.50), and " +
-                    "the CMOS takes the language from 12 and the filing system from 9 by default. A fitting's " +
-                    "ROM (ANFS with econet, ATS with teletext_adaptor, VDFS with vdfs_folder) goes in the " +
-                    "highest bank left after the banks bank_roms names. It should be of the model's family (a " +
-                    "Master-series MOS " +
-                    "on a Master or Compact): nothing checks it, and " +
-                    "flush_keyboard_buffer looks for the keyboard buffer where the model's own OS keeps it. " +
-                    "Not on the Atom",
+                    "the CMOS takes the language from 12 and the filing system from 9 by default. A fitting's ROM " +
+                    "(ANFS with econet, ATS with teletext_adaptor, VDFS with vdfs_folder) goes in the highest bank " +
+                    "left after the banks bank_roms names, unless bank_roms names its file (anfs-4.25.rom, " +
+                    "ats-3.0.rom) for a bank itself. It should be of the model's family (a Master-series MOS on a " +
+                    "Master or Compact): nothing checks it, and flush_keyboard_buffer looks for the keyboard " +
+                    "buffer where the model's own OS keeps it. Not on the Atom",
             ),
         idle_address: z
             .number()

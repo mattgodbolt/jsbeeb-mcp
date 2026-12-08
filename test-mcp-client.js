@@ -1037,6 +1037,21 @@ async function main() {
             (await romTitle(anfsAround.session_id, 8, 8)) === "Acorn AN",
     );
     await callTool(client, "destroy_machine", { session_id: anfsAround.session_id });
+    const anfsNamed = JSON.parse(
+        textContent(
+            await callTool(client, "create_machine", {
+                ...fittedOs,
+                econet: true,
+                bank_roms: [...masterBankRoms, { bank: 3, rom: "master/anfs-4.25.rom" }],
+            }),
+        ),
+    );
+    ok(
+        "unless bank_roms names its file for a bank itself",
+        (await romTitle(anfsNamed.session_id, 3, 8)) === "Acorn AN" &&
+            (await romTitle(anfsNamed.session_id, 8, 8)) !== "Acorn AN",
+    );
+    await callTool(client, "destroy_machine", { session_id: anfsNamed.session_id });
     const vdfsOsFolder = mkdtempSync(join(tmpdir(), "jsbeeb-mcp-os-vdfs-"));
     const vdfsAround = JSON.parse(
         textContent(await callTool(client, "create_machine", { ...fittedOs, vdfs_folder: vdfsOsFolder })),
