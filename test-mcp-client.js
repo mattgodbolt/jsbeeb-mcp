@@ -918,8 +918,47 @@ async function main() {
         arguments: { model: "B-DFS1.2", cmos: [{ byte: CmosByte, value: 1 }] },
     });
     ok("a B, which has no CMOS, refuses cmos", cmosOnB.isError === true);
-    const compact = JSON.parse(textContent(await callTool(client, "create_machine", { model: "MasterCompact" })));
+    for (const [label, args, reason] of [
+        ["an Atom, which has no CMOS, refuses cmos", { model: "Atom" }, "has no CMOS RAM or EEPROM"],
+        ["a Master refuses CMOS byte 50", { model: "Master", byte: 50 }, "There is no CMOS byte 50; they are 0 to 49"],
+        [
+            "a Compact refuses EEPROM byte 128",
+            { model: "MasterCompact", byte: 128 },
+            "There is no CMOS byte 128; they are 0 to 127",
+        ],
+    ]) {
+        const refused = await client.callTool({
+            name: "create_machine",
+            arguments: { model: args.model, cmos: [{ byte: args.byte ?? CmosByte, value: 0 }] },
+        });
+        ok(`${label}, saying why`, refused.isError === true && textContent(refused).includes(reason));
+    }
+    // Byte 5 holds the default language ROM's bank in its top nibble (the filing system's, 9, in the bottom).
+    const languageSid = JSON.parse(
+        textContent(
+            await callTool(client, "create_machine", {
+                model: "Master",
+                bank_roms: [{ bank: 8, rom: "BASIC.ROM" }],
+                cmos: [{ byte: 5, value: 0x89 }],
+            }),
+        ),
+    ).session_id;
+    ok(
+        "a Master boots the language in the bank its CMOS names",
+        (await runBasicLine(languageSid, 'PRINT "BANK";?&F4')).includes("BANK8"),
+    );
+    await callTool(client, "destroy_machine", { session_id: languageSid });
+    // Byte 10 holds the default screen mode in its bottom 3 bits: the Compact's default &F7 is mode 7.
+    const compact = JSON.parse(
+        textContent(
+            await callTool(client, "create_machine", { model: "MasterCompact", cmos: [{ byte: 10, value: 0xf3 }] }),
+        ),
+    );
     ok("a Master Compact boots to BASIC", compact.boot_output.screenText.includes("BASIC"));
+    ok(
+        "and *STATUS shows the mode its EEPROM was given",
+        /Mode +3\n/.test(await runBasicLine(compact.session_id, "*STATUS")),
+    );
     await callTool(client, "destroy_machine", { session_id: compact.session_id });
 
     // --- Creating a machine without waiting for its prompt ---
