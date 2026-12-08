@@ -906,12 +906,18 @@ async function main() {
     const CmosByte = 45;
     const cmosSid = JSON.parse(
         textContent(
-            await callTool(client, "create_machine", { model: "Master", cmos: [{ byte: CmosByte, value: 0xa5 }] }),
+            await callTool(client, "create_machine", {
+                model: "Master",
+                cmos: [
+                    { byte: CmosByte, value: 0x11 },
+                    { byte: CmosByte, value: 0xa5 },
+                ],
+            }),
         ),
     ).session_id;
     // OSBYTE 161 reads a CMOS byte into Y.
     const cmosRead = await runBasicLine(cmosSid, `A%=161:X%=${CmosByte}:PRINT ~(USR&FFF4 AND &FF0000) DIV &10000`);
-    ok("cmos sets a Master's CMOS byte before it starts", cmosRead.includes("A5"));
+    ok("cmos sets a Master's CMOS byte before it starts, to the last value given for it", cmosRead.includes("A5"));
     await callTool(client, "destroy_machine", { session_id: cmosSid });
     for (const [label, model, byte, reason] of [
         ["a B, which has no CMOS, refuses cmos", "B-DFS1.2", CmosByte, "has no CMOS RAM or EEPROM"],
