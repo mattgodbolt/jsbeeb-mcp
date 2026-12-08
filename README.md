@@ -214,6 +214,33 @@ and B-MOS0.10 have four, banks 12 to 15), one its own ROMs or fittings fill,
 or one named twice. A sideways RAM bank takes the image as its contents. The
 Atom takes neither.
 
+### Another OS
+
+`create_machine`'s `os` runs an OS image in place of the model's, named as a
+ROM is. It is 16K, or 16K followed by ROMs for the top sideways banks, as
+jsbeeb's own are: a Master 128's whole image fills banks 9 to 15, a Compact's
+13 to 15. The model's other ROMs still load below it, and `bank_roms` can fill
+any bank it leaves empty. A Master MOS build given as a 16K `os` leaves all of
+those banks empty, so its utilities ROM goes in bank 15 and its language and
+filing system in the banks the CMOS names (by default BASIC in 12 and the DFS
+in 9; `cmos` can name others). With Econet, ANFS takes bank 15 first unless
+`bank_roms` names it for another bank. A bank the image fills is refused to
+`bank_roms`. The OS must be of the model's family (a Master-series MOS on a
+Master or Compact). The Atom's OS cannot be replaced.
+
+`create_machine` and `run_until_prompt` wait for the prompt by watching for the
+OS's idle address, where it waits for a key. With `os` it is found in the
+image: every Master-series MOS waits with BCC, BIT &E6, BPL, and the address is
+the BIT's. Where it is not found, such as in a BBC B's OS, give it as
+`idle_address` (0xE581 for OS 1.20); without it `create_machine` fails at once,
+unless `wait_for_prompt` is false. `create_machine` reports the address in use
+as `idle_address`. An OS under test may stop short of its prompt: create the
+machine with `wait_for_prompt: false` and take it from there.
+
+A saved state holds no OS, so `restore_state` puts one only into a machine
+given the same `os`. jsbeeb's save files hold none either, and
+`load_snapshot_file` does not check it.
+
 ### Running to an address
 
 `run_until_address` is a one-off execute breakpoint: it runs until the PC
@@ -322,9 +349,10 @@ they outlive the session they came from. The server holds at most 100 of them
 (roughly 0.4MB each) and refuses a further `save_state` rather than evicting one
 you may be about to restore. That is also what lets one state seed
 several machines: `restore_state` accepts any session of the same model,
-fitted the same way (tube, Econet, station number, VideoNuLA, teletext adaptor,
-CPU multiplier, and whether it serves a VDFS folder), so a single starting point can be run forward in parallel. Sideways ROMs come with the state, replacing
-the target's own.
+given the same `os` (named the same way) and fitted the same way (tube, Econet,
+station number, VideoNuLA, teletext adaptor, CPU multiplier, and whether it
+serves a VDFS folder), so a single starting point can be run forward in
+parallel. Sideways ROMs come with the state, replacing the target's own.
 
 To carry a machine to or from jsbeeb's web page, use `save_snapshot_file` and
 `load_snapshot_file` instead: they write and read the page's own save file. A

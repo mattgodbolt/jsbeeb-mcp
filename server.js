@@ -274,7 +274,12 @@ const AutobootNote =
 const sessions = new Map(); // sessionId → MachineSession
 
 // What create_machine fitted: MachineSession.restore doesn't check the machine is fitted as the saved one was.
-const fittings = new WeakMap(); // MachineSession → { tube, econet, station_id, video_nula }
+const fittings = new WeakMap(); // MachineSession → { tube, econet, station_id, video_nula, ..., os }
+
+/** How restore_state names a fitting's value: no os is the model's own OS. */
+function fittedName(key, value) {
+    return value ?? (key === "os" ? "the model's own" : "none");
+}
 
 // Snapshots are big (RAM plus every ROM bank), so they stay here and only their
 // IDs cross the wire.  They outlive the session they came from, which is what
@@ -329,6 +334,15 @@ function addBreakpointStop(session, result) {
         breakpoint: hit,
         registers: registersWithCounters(session),
     };
+}
+
+/** Where the session waits for a key, or undefined for a given OS in which none is found. */
+function knownIdleAddress(session) {
+    try {
+        return session.idleAddress;
+    } catch {
+        return undefined;
+    }
 }
 
 function hexAddress(address) {
@@ -510,6 +524,30 @@ tool(
                     "boot_output, for a machine that may stop short of a prompt: run_for_cycles, run_until_prompt, screenshot and " +
                     "reset take it from there",
             ),
+        os: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+                "An OS image to run in place of the model's, named as a ROM is (see bank_roms): 16K, or 16K " +
+                    "followed by ROMs for the top sideways banks, as jsbeeb's own are (a Master 128's whole " +
+                    "image fills banks 9 to 15, a Compact's 13 to 15). The model's other ROMs still load below " +
+                    "it, and bank_roms can fill a bank it leaves empty: a 16K Master OS leaves banks 9 to 15 " +
+                    "empty, so give its utilities ROM for bank 15 and its language and filing system for the " +
+                    "banks the CMOS names (BASIC in 12 and the DFS in 9 by default). It must be of the model's " +
+                    "family (a Master-series MOS on a Master or Compact). Not on the Atom",
+            ),
+        idle_address: z
+            .number()
+            .int()
+            .min(0)
+            .max(0xffff)
+            .optional()
+            .describe(
+                "Where the OS waits for a key, which create_machine and run_until_prompt run to. By default " +
+                    "the model's, or with os, found in the image: a Master-series MOS's BIT &E6 between BCC " +
+                    "and BPL. Give it for an OS where it is not found, such as a BBC B's",
+            ),
         tube: z
             .union([z.boolean(), z.enum(Object.values(CoProcessor))])
             .default(false)
@@ -610,6 +648,8 @@ tool(
         model,
         boot_timeout_secs,
         wait_for_prompt,
+        os,
+        idle_address,
         tube,
         econet,
         station_id,
@@ -627,6 +667,7 @@ tool(
         if (video_nula && isAtom) throw new Error("The Atom has no video ULA to replace with a VideoNuLA");
         if (teletext_adaptor && isAtom) throw new Error("The Atom has no teletext adaptor");
         if (extra_roms?.length && isAtom) throw new Error("The Atom has no sideways ROM banks to load a ROM into");
+        if (os !== undefined && isAtom) throw new Error("The Atom's OS cannot be replaced");
         if (vdfs_folder !== undefined && !isAbsolute(vdfs_folder)) {
             throw new Error(`vdfs_folder must be an absolute path, not "${vdfs_folder}"`);
         }
@@ -641,6 +682,8 @@ tool(
             extraRoms: extra_roms,
             bankRoms: bank_roms,
             ...(cmos && { cmos: { initial: Object.fromEntries(cmos.map(({ byte, value }) => [byte, value])) } }),
+            os,
+            idleAddress: idle_address,
         });
         const vdfs = vdfs_folder !== undefined;
         fittings.set(session, {
@@ -651,12 +694,19 @@ tool(
             teletext_adaptor,
             cpu_multiplier,
             vdfs,
+            os,
         });
         await session.initialise();
         // No replay can repeat a network or a host folder, so such a machine keeps no history to pay for.
         if (!econet && !vdfs) session.keepHistory(PageHistory);
         let bootOutput;
         if (wait_for_prompt) {
+            // Found in a given OS, which may have none: say so now, rather than as a boot that timed out.
+            try {
+                session.idleAddress;
+            } catch (error) {
+                throw new Error(`${error.message} with idle_address`, { cause: error });
+            }
             try {
                 bootOutput = await session.boot(boot_timeout_secs);
             } catch (error) {
@@ -669,6 +719,7 @@ tool(
                 );
             }
         }
+        const idleAddress = knownIdleAddress(session);
         const id = newSessionId();
         sessions.set(id, session);
         return {
@@ -678,6 +729,7 @@ tool(
                     text: JSON.stringify({
                         session_id: id,
                         model,
+                        ...(idleAddress !== undefined && { idle_address: idleAddress }),
                         ...(wait_for_prompt && { boot_output: bootOutput }),
                     }),
                 },
@@ -1969,9 +2021,10 @@ tool(
         "(read and write breakpoints stop after their instruction has run). The " +
         "target session need not be the one the state was saved from, so a state " +
         "can be restored into several machines to run from the same start point, " +
-        "but it must be the same model with the same tube, Econet, station number, VideoNuLA, teletext " +
-        "adaptor and CPU multiplier, and serve a VDFS folder if and only if the saved one did (the folder " +
-        "itself may differ); a restore puts VDFS back as a break does, so *VDFS is needed again. " +
+        "but it must be the same model with the same OS (named as create_machine's os named it), tube, " +
+        "Econet, station number, VideoNuLA, teletext adaptor and CPU multiplier, and serve a VDFS folder if " +
+        "and only if the saved one did (the folder itself may differ); a restore puts VDFS back as a break " +
+        "does, so *VDFS is needed again. " +
         "Sideways ROMs come with the state, replacing the target's own.",
     {
         session_id: z.string().describe("Session ID to restore into"),
@@ -1992,7 +2045,7 @@ tool(
         const fitted = fittings.get(session);
         const differences = Object.keys({ ...saved.fitted, ...fitted })
             .filter((key) => saved.fitted[key] !== fitted[key])
-            .map((key) => `${key} ${saved.fitted[key] ?? "none"} there, ${fitted[key] ?? "none"} here`);
+            .map((key) => `${key} ${fittedName(key, saved.fitted[key])} there, ${fittedName(key, fitted[key])} here`);
         if (differences.length) {
             throw new Error(
                 `State "${state_id}" was saved from a machine fitted differently from session ` +
@@ -2088,7 +2141,8 @@ tool(
     "Put a session back to a file from save_snapshot_file or saved by jsbeeb's web page. The discs it names " +
         "are loaded first (a disc only the page can reach, such as one from its browser storage, must already " +
         "be in the drive), and the saved state goes over them. The file must come from the same model with the " +
-        "same co-processor; other fittings (Econet, VideoNuLA, teletext adaptor) are not checked. The history " +
+        "same co-processor; the OS, which the file does not hold, and other fittings (Econet, VideoNuLA, " +
+        "teletext adaptor) are not checked. The history " +
         "starts afresh, breakpoints carry on, and pending output is dropped. Not on the Atom.",
     {
         session_id: z.string().describe("Session ID to load into"),
