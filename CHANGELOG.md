@@ -1,5 +1,22 @@
 # Changelog
 
+## [4.10.0](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.9.0...v4.10.0) (2026-12-08)
+
+
+### Features
+
+* create_machine can return a machine without waiting for its prompt ([ea4950c](https://github.com/mattgodbolt/jsbeeb-mcp/commit/ea4950ced6f1a1cd2a8f26db16ac24f1e03ae646))
+* create_machine can return a machine without waiting for its prompt ([5486a8f](https://github.com/mattgodbolt/jsbeeb-mcp/commit/5486a8f1c43c73a7f258eb37bd23bd4fbc06bbbe))
+* create_machine runs an OS image of the caller's, waiting at its idle address ([c4dc76c](https://github.com/mattgodbolt/jsbeeb-mcp/commit/c4dc76c8668a8f73d42bace43b1a8af95d0c9969))
+* create_machine runs an OS image of the caller's, waiting at its idle address ([576d632](https://github.com/mattgodbolt/jsbeeb-mcp/commit/576d6324879f58e41f9f298496cfee8dc31195a5))
+
+
+### Bug Fixes
+
+* create_machine reads the idle address once, and its docs say what os leaves to the caller ([2e8f69f](https://github.com/mattgodbolt/jsbeeb-mcp/commit/2e8f69fc2d68631780c0b186daaa5a42ce29a04f))
+* create_machine refuses a boot timeout of no time, and says what wait_for_prompt leaves out ([818e7b6](https://github.com/mattgodbolt/jsbeeb-mcp/commit/818e7b6b233ab0351582832f445aa757e08da8b1))
+* create_machine rewords only a boot that ran out of time ([580f8f0](https://github.com/mattgodbolt/jsbeeb-mcp/commit/580f8f00b2ec727a9a39844b51c2f0312efd2b67))
+
 ## [4.9.0](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.8.1...v4.9.0) (2026-12-07)
 
 
