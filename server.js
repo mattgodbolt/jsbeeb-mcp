@@ -496,14 +496,18 @@ tool(
         "The machine runs until the BASIC prompt before this call returns, unless wait_for_prompt is false.",
     {
         model: z.enum(ModelNames).default("B-DFS1.2").describe(ModelDescription),
-        boot_timeout_secs: z.number().default(30).describe("Max seconds of emulated time to wait for the boot prompt"),
+        boot_timeout_secs: z
+            .number()
+            .positive()
+            .default(30)
+            .describe("Max seconds of emulated time to wait for the boot prompt, with wait_for_prompt"),
         wait_for_prompt: z
             .boolean()
             .default(true)
             .describe(
                 "Run the machine to its prompt before returning, failing (and keeping no machine) if it gets " +
-                    "none within boot_timeout_secs. With false, return at power-on with nothing run, for a " +
-                    "machine that may stop short of a prompt: run_for_cycles, run_until_prompt, screenshot and " +
+                    "none within boot_timeout_secs. With false, return at power-on with nothing run and no " +
+                    "boot_output, for a machine that may stop short of a prompt: run_for_cycles, run_until_prompt, screenshot and " +
                     "reset take it from there",
             ),
         tube: z

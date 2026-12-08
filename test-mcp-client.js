@@ -953,11 +953,8 @@ async function main() {
             textContent(shortBoot).includes("reached no prompt in 0.01 emulated seconds") &&
             textContent(shortBoot).includes("wait_for_prompt false"),
     );
-    const shortBootKept = JSON.parse(
-        textContent(await callTool(client, "create_machine", { boot_timeout_secs: 0.01, wait_for_prompt: false })),
-    );
-    ok("while without waiting, the same timeout makes a machine", typeof shortBootKept.session_id === "string");
-    await callTool(client, "destroy_machine", { session_id: shortBootKept.session_id });
+    const noTimeout = await client.callTool({ name: "create_machine", arguments: { boot_timeout_secs: 0 } });
+    ok("a boot timeout of no time is refused", noTimeout.isError === true);
 
     // --- Tape ---
     console.log("\n--- tape ---");

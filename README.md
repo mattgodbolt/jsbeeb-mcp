@@ -193,9 +193,10 @@ work on a session `create_machine` returns. Calls that name the same
 
 `create_machine` runs the machine to its prompt before it returns, and fails if
 it gets none within `boot_timeout_secs`. For a machine that may never reach one,
-such as one running an OS under test, `wait_for_prompt: false` returns it at
-power-on instead, with nothing run, for `run_for_cycles`, `run_until_prompt`,
-`screenshot` and `reset` to take from there.
+such as one with a ROM or CMOS settings under test, `wait_for_prompt: false`
+returns it at power-on instead, with nothing run and no `boot_output`, for
+`run_for_cycles`, `run_until_prompt`, `screenshot` and `reset` to take from
+there.
 
 ### Sideways ROMs
 
@@ -407,9 +408,6 @@ Not on the Atom or the B with MOS 0.10.
 
 ## Known limitations
 
-- **Boot text**: the VDU capture hook is installed after the initial boot
-  completes, so the OS startup banner isn't captured. Everything after the
-  first `>` prompt is captured.
 - **No assembler built in**: to run machine code, poke it via `write_memory`
   and `CALL` it from BASIC, or use the BBC's own inline assembler in BASIC.
 - **Sound**: the sound chip runs but produces no audio output (headless mode).
