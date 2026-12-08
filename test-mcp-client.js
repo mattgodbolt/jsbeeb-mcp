@@ -1028,40 +1028,25 @@ async function main() {
     ok("the idle address is found in the OS given, not the model's", compactOsOnMaster.idle_address === 0xe916);
     await callTool(client, "destroy_machine", { session_id: compactOsOnMaster.session_id });
 
-    // A fitting's ROM takes the highest free bank before bank_roms are placed, unless bank_roms names it.
-    const anfs = "master/anfs-4.25.rom";
-    const econetOs = { model: "Master", os: masterOs, econet: true, wait_for_prompt: false };
-    const anfsInBank15 = await client.callTool({
-        name: "create_machine",
-        arguments: { ...econetOs, bank_roms: masterBankRoms },
-    });
+    // A fitting's ROM goes in the highest bank left after those bank_roms names, so the utilities ROM keeps bank 15.
+    const fittedOs = { model: "Master", os: masterOs, bank_roms: masterBankRoms, wait_for_prompt: false };
+    const anfsAround = JSON.parse(textContent(await callTool(client, "create_machine", { ...fittedOs, econet: true })));
     ok(
-        "with Econet, ANFS takes bank 15 from a 16K OS's utilities ROM",
-        anfsInBank15.isError === true && textContent(anfsInBank15).includes(`which already holds ${anfs}`),
+        "with Econet, ANFS fits around a 16K OS's bank ROMs, in bank 8",
+        (await romTitle(anfsAround.session_id, 15, 8)) === "XERMINAL" &&
+            (await romTitle(anfsAround.session_id, 8, 8)) === "Acorn AN",
     );
-    const anfsNamed = JSON.parse(
-        textContent(
-            await callTool(client, "create_machine", {
-                ...econetOs,
-                bank_roms: [...masterBankRoms, { bank: 8, rom: anfs }],
-            }),
-        ),
-    );
-    ok(
-        "unless bank_roms names it for another bank",
-        (await romTitle(anfsNamed.session_id, 15, 8)) === "XERMINAL" &&
-            (await romTitle(anfsNamed.session_id, 8, 8)) === "Acorn AN",
-    );
-    await callTool(client, "destroy_machine", { session_id: anfsNamed.session_id });
+    await callTool(client, "destroy_machine", { session_id: anfsAround.session_id });
     const vdfsOsFolder = mkdtempSync(join(tmpdir(), "jsbeeb-mcp-os-vdfs-"));
-    const vdfsInBank15 = await client.callTool({
-        name: "create_machine",
-        arguments: { ...econetOs, econet: false, vdfs_folder: vdfsOsFolder, bank_roms: masterBankRoms },
-    });
-    ok(
-        "and VDFS takes bank 15 too, with no way to name it elsewhere",
-        vdfsInBank15.isError === true && textContent(vdfsInBank15).includes("which already holds vdfs.rom"),
+    const vdfsAround = JSON.parse(
+        textContent(await callTool(client, "create_machine", { ...fittedOs, vdfs_folder: vdfsOsFolder })),
     );
+    ok(
+        "and so does VDFS",
+        (await romTitle(vdfsAround.session_id, 15, 8)) === "XERMINAL" &&
+            (await romTitle(vdfsAround.session_id, 8, 4)) === "VDFS",
+    );
+    await callTool(client, "destroy_machine", { session_id: vdfsAround.session_id });
     rmSync(vdfsOsFolder, { recursive: true, force: true });
 
     // A state keeps no OS, so it restores only into a machine given the same one.

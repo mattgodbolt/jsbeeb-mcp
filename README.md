@@ -203,16 +203,17 @@ there.
 `create_machine` fits extra sideways ROMs on any BBC model. `extra_roms` is a
 list of ROMs for the banks the model leaves free, highest first, passing over
 its sideways RAM; `bank_roms` puts each ROM in the bank it names, as
-`[{ "bank": 15, "rom": "ats-3.0.rom" }]`, before `extra_roms` fill the rest.
+`[{ "bank": 15, "rom": "ats-3.0.rom" }]`, before the fittings' ROMs and
+`extra_roms` fill the rest.
 A ROM is named as jsbeeb names one: a file under jsbeeb's own `roms` folder
 by its name there (`ats-3.0.rom`, `b1770/zADFS.ROM`), a `file:` URL for any
 other file on this machine (a bare path is looked for under that folder), an
 `http(s):` URL, or `github:owner/repo[@ref]/path`; a zip holding a `.rom` is
-opened. The machine is not created if a ROM does not fit: more `extra_roms`
-than free banks, or a `bank_roms` bank the model has no socket for (B-stock
-and B-MOS0.10 have four, banks 12 to 15), one its own ROMs or fittings fill,
-or one named twice. A sideways RAM bank takes the image as its contents. The
-Atom takes neither.
+opened. The machine is not created if a ROM does not fit: more `extra_roms` or
+fittings' ROMs than free banks, or a `bank_roms` bank the model has no socket
+for (B-stock and B-MOS0.10 have four, banks 12 to 15), one its OS or other ROMs
+fill, or one named twice. A sideways RAM bank takes the image as its contents.
+The Atom takes neither.
 
 ### Another OS
 
@@ -225,11 +226,9 @@ empty. Give its ROMs for the banks they shipped in, as the MOS pages some of
 them by number: its utilities ROM in bank 15, and the bank holding its further
 code (14 for MOS 3.20, 9 for 3.50). The CMOS takes the language from bank 12 and
 the filing system from bank 9 by default; `cmos` can name others. A fitting's
-ROM takes the highest free bank first, which after a 16K OS is 15: ANFS with
-Econet and ATS with the teletext adaptor, unless `bank_roms` names their files
-(`anfs-4.25.rom`, `ats-3.0.rom`) for another bank, and VDFS always, so a 16K
-Master OS cannot have a `vdfs_folder`. A bank the image fills is refused to
-`bank_roms`. The OS should be of the model's family (a Master-series MOS on a
+ROM (ANFS with Econet, ATS with the teletext adaptor, VDFS with a `vdfs_folder`)
+goes in the highest bank left after the banks `bank_roms` names. A bank the
+image fills is refused to `bank_roms`. The OS should be of the model's family (a Master-series MOS on a
 Master or Compact): nothing checks it, and `flush_keyboard_buffer` looks for the
 keyboard buffer where the model's own OS keeps it. The Atom's OS cannot be
 replaced.

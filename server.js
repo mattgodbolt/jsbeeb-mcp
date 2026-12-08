@@ -527,11 +527,10 @@ tool(
                     "empty: give its ROMs for the banks they shipped in, as the MOS pages some by number (its " +
                     "utilities ROM in 15, and the bank of its further code: 14 for MOS 3.20, 9 for 3.50), and " +
                     "the CMOS takes the language from 12 and the filing system from 9 by default. A fitting's " +
-                    "ROM takes the highest free bank first, which is then 15: ANFS with econet and ATS with " +
-                    "teletext_adaptor unless bank_roms names their files (anfs-4.25.rom, ats-3.0.rom) for " +
-                    "another bank, and VDFS with vdfs_folder always, so a 16K Master OS cannot have VDFS. " +
-                    "It should be of the model's " +
-                    "family (a Master-series MOS on a Master or Compact): nothing checks it, and " +
+                    "ROM (ANFS with econet, ATS with teletext_adaptor, VDFS with vdfs_folder) goes in the " +
+                    "highest bank left after the banks bank_roms names. It should be of the model's family (a " +
+                    "Master-series MOS " +
+                    "on a Master or Compact): nothing checks it, and " +
                     "flush_keyboard_buffer looks for the keyboard buffer where the model's own OS keeps it. " +
                     "Not on the Atom",
             ),
@@ -621,10 +620,10 @@ tool(
             )
             .optional()
             .describe(
-                "Sideways ROMs to fit in the banks they name, before extra_roms fill the rest. Fails for a bank " +
-                    "the model has no socket for (B-stock and B-MOS0.10 have only 12 to 15), one its own ROMs or " +
-                    "fittings fill, or one named twice. A sideways RAM bank takes the image as its contents. " +
-                    "Not on the Atom",
+                "Sideways ROMs to fit in the banks they name, before the fittings' ROMs and extra_roms fill the " +
+                    "rest. Fails for a bank the model has no socket for (B-stock and B-MOS0.10 have only 12 to " +
+                    "15), one its OS or other ROMs fill, one named twice, or one that leaves a fitting's ROM no " +
+                    "bank. A sideways RAM bank takes the image as its contents. Not on the Atom",
             ),
         cmos: z
             .array(
