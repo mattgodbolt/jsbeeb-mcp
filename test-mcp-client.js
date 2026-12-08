@@ -922,6 +922,40 @@ async function main() {
     ok("a Master Compact boots to BASIC", compact.boot_output.screenText.includes("BASIC"));
     await callTool(client, "destroy_machine", { session_id: compact.session_id });
 
+    // --- Creating a machine without waiting for its prompt ---
+    console.log("\n--- wait_for_prompt ---");
+    const unbooted = JSON.parse(textContent(await callTool(client, "create_machine", { wait_for_prompt: false })));
+    ok("without waiting, create_machine reports no boot output", !("boot_output" in unbooted));
+    const unbootedRegs = JSON.parse(
+        textContent(await callTool(client, "read_registers", { session_id: unbooted.session_id })),
+    );
+    const powerOnVector = JSON.parse(
+        textContent(
+            await callTool(client, "read_memory", { session_id: unbooted.session_id, address: 0xfffc, length: 2 }),
+        ),
+    ).bytes;
+    ok(
+        "and leaves the machine at power-on, at the reset vector",
+        unbootedRegs.pc === (powerOnVector[0] | (powerOnVector[1] << 8)),
+    );
+    const unbootedPrompt = JSON.parse(
+        textContent(await callTool(client, "run_until_prompt", { session_id: unbooted.session_id })),
+    );
+    ok(
+        "run_until_prompt then takes it through the boot, banner and all",
+        unbootedPrompt.screenText.includes("BBC Computer") && unbootedPrompt.screenText.includes("BASIC"),
+    );
+    await callTool(client, "destroy_machine", { session_id: unbooted.session_id });
+    const shortBoot = await client.callTool({ name: "create_machine", arguments: { boot_timeout_secs: 0.01 } });
+    ok(
+        "a machine that reaches no prompt in time fails, pointing at wait_for_prompt",
+        shortBoot.isError === true &&
+            textContent(shortBoot).includes("reached no prompt in 0.01 emulated seconds") &&
+            textContent(shortBoot).includes("wait_for_prompt false"),
+    );
+    const noTimeout = await client.callTool({ name: "create_machine", arguments: { boot_timeout_secs: 0 } });
+    ok("a boot timeout of no time is refused", noTimeout.isError === true);
+
     // --- Tape ---
     console.log("\n--- tape ---");
     const tapeSid = JSON.parse(textContent(await callTool(client, "create_machine", {}))).session_id;
