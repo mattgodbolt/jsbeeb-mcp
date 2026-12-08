@@ -225,11 +225,11 @@ numbers them: on the Compact that is the EEPROM's own address (0 to 127); on the
 Master it is the clock chip's RAM, which starts after its 14 clock and control
 registers (0 to 49). For example, byte 5 holds the default language ROM's bank
 in its top 4 bits and the filing system's in its bottom 4, so on a Master 233
-(&E9) makes them banks 14 and 9, for a layout with BASIC in bank 14 such as MOS
-3.50's; byte 10's bottom 3 bits are the default screen mode.
-`inspect_hardware`'s `cmos` shows the chip's contents (on the Master, all 64 of
-the clock chip's registers, so byte 0 is register 14). A byte the chip does not
-have, or `cmos` on a model with none, fails.
+(&E9) makes them banks 14 and 9, for a layout with BASIC in bank 14; byte 10's
+bottom 3 bits are the default screen mode. `inspect_hardware`'s `cmos` shows the
+chip's contents (on the Master, all 64 of the clock chip's registers, so byte 0
+is register 14). A byte the chip does not have, or `cmos` on a model with none,
+fails.
 
 ### Another OS
 
