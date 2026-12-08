@@ -964,7 +964,6 @@ async function main() {
     const RomBankBytes = 16384;
     const RomTitleOffset = 9;
     const Changed = "X".charCodeAt(0);
-    const shippedRom = (name) => readFileSync(new URL(`../public/roms/${name}`, import.meta.resolve("jsbeeb")));
     const fileRef = (name, bytes) => {
         const file = join(osFolder, name);
         writeFileSync(file, bytes);
@@ -972,7 +971,8 @@ async function main() {
     };
     // The model's OS image changed, and its bank ROMs, numbered from the first bank the image fills.
     function changedOs(modelName, banner) {
-        const image = Uint8Array.from(shippedRom(findModel(modelName).os[0]));
+        const romFile = new URL(`../public/roms/${findModel(modelName).os[0]}`, import.meta.resolve("jsbeeb"));
+        const image = Uint8Array.from(readFileSync(romFile));
         image[Buffer.from(image.subarray(0, RomBankBytes)).indexOf(banner)] = Changed;
         const firstBank = 16 - (image.length / RomBankBytes - 1);
         const banks = [];
@@ -1011,7 +1011,7 @@ async function main() {
             osMaster.boot_output.screenText.includes("XASIC"),
     );
     ok("which holds its utilities ROM in bank 15", (await titleIn(osMaster.session_id, 15, 8)) === "XERMINAL");
-    ok("and finds its idle address in it", osMaster.idle_address === 0xe7e6);
+    ok("and reports its idle address", osMaster.idle_address === 0xe7e6);
 
     const changedCompact = changedOs("MasterCompact", "Acorn MOS");
     const osCompact = JSON.parse(
@@ -1028,13 +1028,57 @@ async function main() {
             osCompact.boot_output.screenText.includes("XASIC"),
     );
     ok("which fills its banks", (await titleIn(osCompact.session_id, 13, 10)) === "Xcorn ADFS");
-    ok("and finds its idle address in it", osCompact.idle_address === 0xe916);
+    ok("and reports its idle address", osCompact.idle_address === 0xe916);
     await callTool(client, "destroy_machine", { session_id: osCompact.session_id });
+    const compactOsOnMaster = JSON.parse(
+        textContent(
+            await callTool(client, "create_machine", {
+                model: "Master",
+                os: fileRef("mos510-16k.rom", changedCompact.os),
+                wait_for_prompt: false,
+            }),
+        ),
+    );
+    ok("the idle address is found in the OS given, not the model's", compactOsOnMaster.idle_address === 0xe916);
+    await callTool(client, "destroy_machine", { session_id: compactOsOnMaster.session_id });
+
+    // A fitting's ROM takes the highest free bank before bank_roms are placed, unless bank_roms names it.
+    const anfs = "master/anfs-4.25.rom";
+    const econetOs = { model: "Master", os: masterOs, econet: true, wait_for_prompt: false };
+    const anfsInBank15 = await client.callTool({
+        name: "create_machine",
+        arguments: { ...econetOs, bank_roms: masterBankRoms },
+    });
+    ok(
+        "with Econet, ANFS takes bank 15 from a 16K OS's utilities ROM",
+        anfsInBank15.isError === true && textContent(anfsInBank15).includes(`which already holds ${anfs}`),
+    );
+    const anfsNamed = JSON.parse(
+        textContent(
+            await callTool(client, "create_machine", {
+                ...econetOs,
+                bank_roms: [...masterBankRoms, { bank: 8, rom: anfs }],
+            }),
+        ),
+    );
+    ok(
+        "unless bank_roms names it for another bank",
+        (await titleIn(anfsNamed.session_id, 15, 8)) === "XERMINAL" &&
+            (await titleIn(anfsNamed.session_id, 8, 8)) === "Acorn AN",
+    );
+    await callTool(client, "destroy_machine", { session_id: anfsNamed.session_id });
 
     // A state keeps no OS, so it restores only into a machine given the same one.
-    const osState = JSON.parse(
+    const { state_id: osState, fitted: osFitted } = JSON.parse(
         textContent(await callTool(client, "save_state", { session_id: osMaster.session_id })),
-    ).state_id;
+    );
+    const [osListed] = JSON.parse(
+        textContent(await callTool(client, "list_states", { session_id: osMaster.session_id })),
+    ).states;
+    ok(
+        "save_state and list_states give the os among the fittings",
+        osFitted.os === masterOs && osListed.fitted.os === masterOs,
+    );
     const plainMaster = JSON.parse(textContent(await callTool(client, "create_machine", { model: "Master" })));
     const intoPlainOs = await client.callTool({
         name: "restore_state",
@@ -1100,6 +1144,14 @@ async function main() {
         textContent(await callTool(client, "create_machine", { os: bOsRef, wait_for_prompt: false })),
     );
     ok("without waiting, it makes the machine, knowing no idle address", !("idle_address" in bUnbooted));
+    const noIdlePrompt = await client.callTool({
+        name: "run_until_prompt",
+        arguments: { session_id: bUnbooted.session_id },
+    });
+    ok(
+        "and run_until_prompt on it fails at once",
+        noIdlePrompt.isError === true && textContent(noIdlePrompt).includes("Can't find where the OS waits for a key"),
+    );
     await callTool(client, "destroy_machine", { session_id: bUnbooted.session_id });
 
     const atomOs = await client.callTool({ name: "create_machine", arguments: { model: "Atom", os: bOsRef } });

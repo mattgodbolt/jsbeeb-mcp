@@ -336,15 +336,6 @@ function addBreakpointStop(session, result) {
     };
 }
 
-/** Where the session waits for a key, or undefined for a given OS in which none is found. */
-function knownIdleAddress(session) {
-    try {
-        return session.idleAddress;
-    } catch {
-        return undefined;
-    }
-}
-
 function hexAddress(address) {
     return `0x${address.toString(16).padStart(4, "0")}`;
 }
@@ -534,8 +525,11 @@ tool(
                     "image fills banks 9 to 15, a Compact's 13 to 15). The model's other ROMs still load below " +
                     "it, and bank_roms can fill a bank it leaves empty: a 16K Master OS leaves banks 9 to 15 " +
                     "empty, so give its utilities ROM for bank 15 and its language and filing system for the " +
-                    "banks the CMOS names (BASIC in 12 and the DFS in 9 by default). It must be of the model's " +
-                    "family (a Master-series MOS on a Master or Compact). Not on the Atom",
+                    "banks the CMOS names (BASIC in 12 and the DFS in 9 by default). With econet, ANFS takes " +
+                    "bank 15 first unless bank_roms names it for another bank. It should be of the model's " +
+                    "family (a Master-series MOS on a Master or Compact): nothing checks it, and " +
+                    "flush_keyboard_buffer looks for the keyboard buffer where the model's own OS keeps it. " +
+                    "Not on the Atom",
             ),
         idle_address: z
             .number()
@@ -546,7 +540,9 @@ tool(
             .describe(
                 "Where the OS waits for a key, which create_machine and run_until_prompt run to. By default " +
                     "the model's, or with os, found in the image: a Master-series MOS's BIT &E6 between BCC " +
-                    "and BPL. Give it for an OS where it is not found, such as a BBC B's",
+                    "and BPL. Give it for an OS where it is not found, such as a BBC B's: without it, " +
+                    "create_machine fails unless wait_for_prompt is false, and run_until_prompt fails on the " +
+                    "machine made. The result gives the address in use as idle_address, when one is known",
             ),
         tube: z
             .union([z.boolean(), z.enum(Object.values(CoProcessor))])
@@ -699,14 +695,15 @@ tool(
         await session.initialise();
         // No replay can repeat a network or a host folder, so such a machine keeps no history to pay for.
         if (!econet && !vdfs) session.keepHistory(PageHistory);
+        // A given OS may have no idle address to find: a machine that waits for its prompt needs one given.
+        let idleAddress;
+        try {
+            idleAddress = session.idleAddress;
+        } catch (error) {
+            if (wait_for_prompt) throw new Error(`${error.message} with idle_address`, { cause: error });
+        }
         let bootOutput;
         if (wait_for_prompt) {
-            // Found in a given OS, which may have none: say so now, rather than as a boot that timed out.
-            try {
-                session.idleAddress;
-            } catch (error) {
-                throw new Error(`${error.message} with idle_address`, { cause: error });
-            }
             try {
                 bootOutput = await session.boot(boot_timeout_secs);
             } catch (error) {
@@ -719,7 +716,6 @@ tool(
                 );
             }
         }
-        const idleAddress = knownIdleAddress(session);
         const id = newSessionId();
         sessions.set(id, session);
         return {
@@ -2112,7 +2108,8 @@ tool(
     "save_snapshot_file",
     "Save the whole machine to a file in the format jsbeeb's web page saves and loads, so the page can carry " +
         "on from where this session is, or another session can with load_snapshot_file. A disc loaded by " +
-        "image_ref is named by it, and one loaded by image_path is carried whole. Not on the Atom.",
+        "image_ref is named by it, and one loaded by image_path is carried whole. The file holds no OS or ROMs " +
+        "given to create_machine (os, bank_roms, extra_roms): the page keeps the ones it has. Not on the Atom.",
     {
         session_id: z.string().describe("Session ID from create_machine"),
         path: z
