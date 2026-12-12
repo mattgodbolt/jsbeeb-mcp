@@ -920,6 +920,33 @@ async function main() {
     const soundState = textContent(await callTool(client, "read_sound_state", { session_id: sid4 }));
     ok("read_sound_state gives the chip's channels", /CH0: tone=\d+/.test(soundState));
 
+    // --- a Master's VDU driver ---
+    console.log("\n--- memory in a Master's VDU driver ---");
+    await runBasicLine(masterSid, "MODE 128");
+    const ldaImmediate = 0xa9;
+    await callTool(client, "write_memory", { ...shadowArgs(true), bytes: [ldaImmediate, 0x55] });
+    await callTool(client, "write_memory", { ...shadowArgs(false), bytes: [ldaImmediate, 0x11] });
+    await callTool(client, "set_breakpoint", {
+        session_id: masterSid,
+        type: "execute",
+        address: 0xc000,
+        end: 0xddff,
+    });
+    const intoDriver = JSON.parse(
+        textContent(await callTool(client, "type_input", { session_id: masterSid, text: "VDU65" })),
+    );
+    const seenByDriver = JSON.parse(
+        textContent(await callTool(client, "read_memory", { session_id: masterSid, address: 0x3000, length: 2 })),
+    );
+    const listing = textContent(
+        await callTool(client, "disassemble", { session_id: masterSid, address: 0x3000, count: 1 }),
+    );
+    ok(
+        "read_memory shows the driver's memory, and disassemble the program's",
+        intoDriver.stopped_reason === "breakpoint" && seenByDriver.bytes[1] === 0x55 && listing.includes("LDA #$11"),
+    );
+    ok("read_memory's shadow is kept to there too", (await readShadow(false)).bytes[1] === 0x11);
+
     for (const id of [sid4, sid5, masterSid]) await callTool(client, "destroy_machine", { session_id: id });
 
     // --- CMOS ---

@@ -1837,7 +1837,7 @@ tool(
         const session = requireSession(session_id);
         const { refusal, entries, stoppedBy } = session.trace(count);
         if (refusal) return { content: [{ type: "text", text: JSON.stringify({ refusal }) }] };
-        const now = session.cycles;
+        const now = session.elapsedCycles;
         const trace = entries.map((entry) => ({
             cycles_ago: now - entry.cycle,
             addressHex: hexAddress(entry.address),
@@ -2123,8 +2123,8 @@ tool(
     "Put a session back to a file from save_snapshot_file or saved by jsbeeb's web page. The discs it names " +
         "are loaded first (a disc only the page can reach, such as one from its browser storage, must already " +
         "be in the drive), and the saved state goes over them. The file must come from the same model with the " +
-        "same co-processor. A file from save_snapshot_file must also come from one with the same OS, Econet, " +
-        "VideoNuLA, teletext adaptor and VDFS; the page's files do not say, so those are not checked. The history " +
+        "same co-processor. A file from save_snapshot_file must also come from one with the same OS, Econet " +
+        "station, VideoNuLA, teletext adaptor and VDFS; the page's files do not say, so those are not checked. The history " +
         "starts afresh, breakpoints carry on, and pending output is dropped.",
     {
         session_id: z.string().describe("Session ID to load into"),
