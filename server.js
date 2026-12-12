@@ -275,8 +275,9 @@ const AutobootNote =
 
 const sessions = new Map(); // sessionId → MachineSession
 
-// What create_machine fitted: MachineSession.restore doesn't check the machine is fitted as the saved one was.
 const captures = new WeakMap(); // MachineSession → its sound capture
+
+// What create_machine fitted: MachineSession.restore doesn't check the machine is fitted as the saved one was.
 const fittings = new WeakMap(); // MachineSession → { tube, econet, station_id, video_nula, ..., os }
 
 /** How restore_state names a fitting's value: no os is the model's own OS. */
@@ -1816,7 +1817,6 @@ tool(
     },
 );
 
-/** A traced instruction's text, disassembled from its bytes as they were when it ran. */
 tool(
     "trace",
     "The last instructions the machine ran before now, and the IRQs and NMIs it took between them, oldest " +
