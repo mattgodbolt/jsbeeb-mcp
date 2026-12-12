@@ -2123,9 +2123,9 @@ tool(
     "Put a session back to a file from save_snapshot_file or saved by jsbeeb's web page. The discs it names " +
         "are loaded first (a disc only the page can reach, such as one from its browser storage, must already " +
         "be in the drive), and the saved state goes over them. The file must come from the same model with the " +
-        "same co-processor. A file from save_snapshot_file must also come from one with the same OS, Econet " +
-        "station, VideoNuLA, teletext adaptor and VDFS; the page's files do not say, so those are not checked. The history " +
-        "starts afresh, breakpoints carry on, and pending output is dropped.",
+        "same co-processor. A file from save_snapshot_file must also come from one with the same OS, " +
+        "Econet station, VideoNuLA, teletext adaptor and VDFS; the page's files do not say, so those are not " +
+        "checked. The history starts afresh, breakpoints carry on, and pending output is dropped.",
     {
         session_id: z.string().describe("Session ID to load into"),
         path: z.string().describe("Absolute path of the snapshot file, plain or gzipped (the page saves .json.gz)"),
