@@ -38,8 +38,9 @@ server.tool("tool_name", "Description", { params... }, async ({ params }) => {
 });
 ```
 
-Access the emulator internals via `session._machine.processor` (the Cpu6502)
-and `session._soundChip` (the InstrumentedSoundChip).
+Use `MachineSession`'s public API, which jsbeeb's `docs/embedding.md` describes
+(`session.memory`, `session.debug`, `session.video`, `session.sound` and so on),
+and not its private members or `jsbeeb/src`, which can change in any release.
 
 ## Testing locally
 

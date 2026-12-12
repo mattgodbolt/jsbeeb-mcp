@@ -897,7 +897,55 @@ async function main() {
         arguments: { session_id: masterSid, path: snapshotPath },
     });
     ok("a B's snapshot file will not load into a Master", fileIntoMaster.isError === true);
+    const otherFittingSid = JSON.parse(
+        textContent(await callTool(client, "create_machine", { video_nula: true })),
+    ).session_id;
+    const fileIntoNula = await client.callTool({
+        name: "load_snapshot_file",
+        arguments: { session_id: otherFittingSid, path: snapshotPath },
+    });
+    ok(
+        "nor into a B with another fitting",
+        fileIntoNula.isError === true && /videoNula/.test(textContent(fileIntoNula)),
+    );
+    await callTool(client, "destroy_machine", { session_id: otherFittingSid });
     rmSync(snapshotDir, { recursive: true });
+
+    // --- sound ---
+    console.log("\n--- sound tools ---");
+    await callTool(client, "start_sound_capture", { session_id: sid4 });
+    await runBasicLine(sid4, "SOUND 1,-15,100,1");
+    const soundLog = textContent(await callTool(client, "stop_sound_capture", { session_id: sid4 }));
+    ok("a sound capture logs what SOUND wrote", /tone lo=/.test(soundLog));
+    const soundState = textContent(await callTool(client, "read_sound_state", { session_id: sid4 }));
+    ok("read_sound_state gives the chip's channels", /CH0: tone=\d+/.test(soundState));
+
+    // --- a Master's VDU driver ---
+    console.log("\n--- memory in a Master's VDU driver ---");
+    await runBasicLine(masterSid, "MODE 128");
+    const ldaImmediate = 0xa9;
+    await callTool(client, "write_memory", { ...shadowArgs(true), bytes: [ldaImmediate, 0x55] });
+    await callTool(client, "write_memory", { ...shadowArgs(false), bytes: [ldaImmediate, 0x11] });
+    await callTool(client, "set_breakpoint", {
+        session_id: masterSid,
+        type: "execute",
+        address: 0xc000,
+        end: 0xddff,
+    });
+    const intoDriver = JSON.parse(
+        textContent(await callTool(client, "type_input", { session_id: masterSid, text: "VDU65" })),
+    );
+    const seenByDriver = JSON.parse(
+        textContent(await callTool(client, "read_memory", { session_id: masterSid, address: 0x3000, length: 2 })),
+    );
+    const listing = textContent(
+        await callTool(client, "disassemble", { session_id: masterSid, address: 0x3000, count: 1 }),
+    );
+    ok(
+        "read_memory shows the driver's memory, and disassemble the program's",
+        intoDriver.stopped_reason === "breakpoint" && seenByDriver.bytes[1] === 0x55 && listing.includes("LDA #$11"),
+    );
+    ok("read_memory's shadow is kept to there too", (await readShadow(false)).bytes[1] === 0x11);
 
     for (const id of [sid4, sid5, masterSid]) await callTool(client, "destroy_machine", { session_id: id });
 
@@ -1728,6 +1776,25 @@ async function main() {
     ok("Atom types and runs to its prompt", atomRun.screenText.includes("42"));
     const atomFlush = await client.callTool({ name: "flush_keyboard_buffer", arguments: { session_id: atomSid } });
     ok("the Atom has no keyboard buffer to flush", atomFlush.isError === true);
+    const atomSound = [];
+    for (const name of ["read_sound_state", "start_sound_capture", "stop_sound_capture"])
+        atomSound.push(textContent(await callTool(client, name, { session_id: atomSid })));
+    ok(
+        "the Atom's sound tools say it has no sound chip",
+        atomSound.every((text) => text === "This machine has no sound chip"),
+    );
+    const atomDir = mkdtempSync(join(tmpdir(), "jsbeeb-mcp-atom-"));
+    const atomPath = join(atomDir, "atom.json.gz");
+    const atomText = { session_id: atomSid, address: 0x2900, length: 1 };
+    await callTool(client, "write_memory", { session_id: atomSid, address: atomText.address, bytes: [0x42] });
+    await callTool(client, "save_snapshot_file", { session_id: atomSid, path: atomPath });
+    await callTool(client, "write_memory", { session_id: atomSid, address: atomText.address, bytes: [0x99] });
+    await callTool(client, "load_snapshot_file", { session_id: atomSid, path: atomPath });
+    ok(
+        "an Atom's snapshot file puts it back",
+        JSON.parse(textContent(await callTool(client, "read_memory", atomText))).bytes[0] === 0x42,
+    );
+    rmSync(atomDir, { recursive: true });
     await callTool(client, "destroy_machine", { session_id: atomSid });
 
     // --- run_disc (one-shot) ---

@@ -26,18 +26,21 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { MachineSession, allModels, findModel } from "jsbeeb";
-import { BBC } from "jsbeeb/src/keymap.js";
-import { ATOM } from "jsbeeb/src/keymap-atom.js";
-import { DefaultStationId, FileServerStationId } from "jsbeeb/src/econet.js";
-import { PageHistory } from "jsbeeb/src/replay.js";
-import { TraceDepth } from "jsbeeb/src/instruction-trace.js";
-import { CoProcessor, coProcessorModelFor } from "jsbeeb/src/models.js";
-import { snapshotFromJSON, snapshotToJSON } from "jsbeeb/src/snapshot.js";
+import {
+    allModels,
+    CoProcessor,
+    DefaultStationId,
+    FileServerStationId,
+    findModel,
+    MachineSession,
+    PageHistory,
+    TraceDepth,
+} from "jsbeeb";
+import { BBC, ATOM } from "jsbeeb/keymap";
 import { AssertionError } from "node:assert";
 import { readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { gunzipSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
 
 // stdout is the JSON-RPC channel, and jsbeeb logs with console.log.
@@ -131,8 +134,7 @@ function secondsOfCycles(modelName, seconds) {
 }
 
 function cyclesToSeconds(session, cycles) {
-    const { model, cpuMultiplier } = session._machine.processor;
-    return cycles / (model.cyclesPerSecond * cpuMultiplier);
+    return cycles / session.cyclesPerSecond;
 }
 
 /**
@@ -273,7 +275,10 @@ const AutobootNote =
 
 const sessions = new Map(); // sessionId → MachineSession
 
-// What create_machine fitted: MachineSession.restore doesn't check the machine is fitted as the saved one was.
+const captures = new WeakMap(); // MachineSession → its sound capture
+
+// What create_machine fitted, as its caller names it: MachineSession.restore has its own check, but lets the CPU
+// multiplier differ.
 const fittings = new WeakMap(); // MachineSession → { tube, econet, station_id, video_nula, ..., os }
 
 /** How restore_state names a fitting's value: no os is the model's own OS. */
@@ -344,7 +349,6 @@ const AddressSpaceSize = 0x10000;
 const SidewaysStart = 0x8000;
 const SidewaysSize = 0x4000;
 const AndyEnd = 0x9000;
-const RomselAndy = 0x80;
 const SidewaysBanks = 16;
 const AndySlot = SidewaysBanks;
 // The longest 6502 instruction, so executed addresses no further apart are taken as one stretch of code.
@@ -356,19 +360,17 @@ const MaxInstructionLength = 3;
  */
 class Coverage {
     constructor(session) {
-        const cpu = session._machine.processor;
-        const hasBanks = !findModel(session.modelName).isAtom;
-        const isMaster = cpu.model.isMaster;
+        const { memory } = session;
         const counts = new Float64Array(AddressSpaceSize + (SidewaysBanks + 1) * SidewaysSize);
         this.counts = counts;
         this.stop = session.onExecute((pc) => {
-            const offset = pc - SidewaysStart;
-            if (!hasBanks || offset < 0 || offset >= SidewaysSize) {
+            const bank = memory.bankAt(pc);
+            if (bank === null) {
                 counts[pc]++;
                 return;
             }
-            const slot = isMaster && cpu.romsel & RomselAndy && pc < AndyEnd ? AndySlot : cpu.pagedBank;
-            counts[AddressSpaceSize + slot * SidewaysSize + offset]++;
+            const slot = bank === "andy" ? AndySlot : bank;
+            counts[AddressSpaceSize + slot * SidewaysSize + pc - SidewaysStart]++;
         });
     }
 
@@ -685,7 +687,7 @@ tool(
         });
         const vdfs = vdfs_folder !== undefined;
         fittings.set(session, {
-            tube: coProcessorModelFor(modelSpec, tube)?.name ?? false,
+            tube: session.coProcessor ?? false,
             econet,
             station_id: econet ? (station_id ?? DefaultStationId) : undefined,
             video_nula,
@@ -1409,6 +1411,8 @@ tool(
 // Sound chip tools
 // ---------------------------------------------------------------------------
 
+const NoSoundChip = { content: [{ type: "text", text: "This machine has no sound chip" }] };
+
 tool(
     "read_sound_state",
     "Read the SN76489 sound chip's current register state: tone periods for " +
@@ -1420,13 +1424,8 @@ tool(
     },
     async ({ session_id }) => {
         const session = requireSession(session_id);
-        const sc = session._soundChip;
-        if (!sc || !sc.getState) {
-            return {
-                content: [{ type: "text", text: "Sound chip not available (session may be using FakeSoundChip)" }],
-            };
-        }
-        const state = sc.getState();
+        const state = session.sound.state();
+        if (!state) return NoSoundChip;
         // Convert tone periods to frequencies for convenience
         const freqs = state.tone.map((t) => (t === 0 ? 0 : 4000000 / (32 * t)));
         const lines = [
@@ -1451,11 +1450,8 @@ tool(
     },
     async ({ session_id }) => {
         const session = requireSession(session_id);
-        const sc = session._soundChip;
-        if (!sc || !sc.startCapture) {
-            return { content: [{ type: "text", text: "Sound chip capture not available" }] };
-        }
-        sc.startCapture();
+        if (!session.sound.state()) return NoSoundChip;
+        captures.set(session, session.sound.capture());
         return {
             content: [{ type: "text", text: "Sound capture started. Run the emulator, then call stop_sound_capture." }],
         };
@@ -1473,11 +1469,8 @@ tool(
     },
     async ({ session_id, max_entries }) => {
         const session = requireSession(session_id);
-        const sc = session._soundChip;
-        if (!sc || !sc.stopCapture) {
-            return { content: [{ type: "text", text: "Sound chip capture not available" }] };
-        }
-        const writes = sc.stopCapture();
+        if (!session.sound.state()) return NoSoundChip;
+        const writes = captures.get(session)?.stop() ?? [];
         const total = writes.length;
 
         // Decode SN76489 writes
@@ -1829,15 +1822,6 @@ tool(
     },
 );
 
-/** A traced instruction's text, disassembled from its bytes as they were when it ran. */
-function tracedInstruction(cpu, { address, bytes }) {
-    const reader = cpu.disassembler.reading((at) => {
-        const offset = (at - address) & 0xffff;
-        return offset < bytes.length ? bytes[offset] : cpu.peekmem(at);
-    });
-    return reader.disassemble(address, true)[0];
-}
-
 tool(
     "trace",
     "The last instructions the machine ran before now, and the IRQs and NMIs it took between them, oldest " +
@@ -1853,13 +1837,14 @@ tool(
         const session = requireSession(session_id);
         const { refusal, entries, stoppedBy } = session.trace(count);
         if (refusal) return { content: [{ type: "text", text: JSON.stringify({ refusal }) }] };
-        const cpu = session._machine.processor;
         const now = session.elapsedCycles;
         const trace = entries.map((entry) => ({
             cycles_ago: now - entry.cycle,
             addressHex: hexAddress(entry.address),
             instruction:
-                entry.kind === "instruction" ? tracedInstruction(cpu, entry) : `${entry.kind.toUpperCase()} taken`,
+                entry.kind === "instruction"
+                    ? session.debug.disassemble(entry.address, { bytes: entry.bytes }).text
+                    : `${entry.kind.toUpperCase()} taken`,
             a: entry.a,
             x: entry.x,
             y: entry.y,
@@ -2104,14 +2089,12 @@ tool(
     },
 );
 
-const GzipMagic = [0x1f, 0x8b];
-
 tool(
     "save_snapshot_file",
     "Save the whole machine to a file in the format jsbeeb's web page saves and loads, so the page can carry " +
         "on from where this session is, or another session can with load_snapshot_file. A disc loaded by " +
         "image_ref is named by it, and one loaded by image_path is carried whole. The file holds no OS or ROMs " +
-        "given to create_machine (os, bank_roms, extra_roms): the page keeps the ones it has. Not on the Atom.",
+        "given to create_machine (os, bank_roms, extra_roms): the page keeps the ones it has.",
     {
         session_id: z.string().describe("Session ID from create_machine"),
         path: z
@@ -2121,8 +2104,8 @@ tool(
     async ({ session_id, path: filePath }) => {
         const session = requireSession(session_id);
         if (!isAbsolute(filePath)) throw new Error(`path must be an absolute path, not "${filePath}"`);
-        const json = snapshotToJSON(session.saveSnapshot());
-        const contents = filePath.endsWith(".gz") ? gzipSync(json) : Buffer.from(json);
+        const zipped = await session.saveSnapshotFile();
+        const contents = filePath.endsWith(".gz") ? zipped : gunzipSync(zipped);
         writeFileSync(filePath, contents);
         return {
             content: [
@@ -2140,9 +2123,9 @@ tool(
     "Put a session back to a file from save_snapshot_file or saved by jsbeeb's web page. The discs it names " +
         "are loaded first (a disc only the page can reach, such as one from its browser storage, must already " +
         "be in the drive), and the saved state goes over them. The file must come from the same model with the " +
-        "same co-processor; the OS, which the file does not hold, and other fittings (Econet, VideoNuLA, " +
-        "teletext adaptor) are not checked. The history " +
-        "starts afresh, breakpoints carry on, and pending output is dropped. Not on the Atom.",
+        "same co-processor. A file from save_snapshot_file must also come from one with the same OS, " +
+        "Econet station, VideoNuLA, teletext adaptor and VDFS; the page's files do not say, so those are not " +
+        "checked. The history starts afresh, breakpoints carry on, and pending output is dropped.",
     {
         session_id: z.string().describe("Session ID to load into"),
         path: z.string().describe("Absolute path of the snapshot file, plain or gzipped (the page saves .json.gz)"),
@@ -2151,8 +2134,7 @@ tool(
         const session = requireSession(session_id);
         if (!isAbsolute(filePath)) throw new Error(`path must be an absolute path, not "${filePath}"`);
         const bytes = readFileSync(filePath);
-        const isGzip = bytes[0] === GzipMagic[0] && bytes[1] === GzipMagic[1];
-        await session.loadSnapshot(snapshotFromJSON((isGzip ? gunzipSync(bytes) : bytes).toString("utf8")));
+        await session.loadSnapshotFile(bytes);
         const regs = session.registers();
         return {
             content: [
@@ -2212,7 +2194,8 @@ tool(
 tool(
     "disassemble",
     "Disassemble 6502 machine code from the BBC Micro's memory. " +
-        "Returns assembly listing with addresses, hex bytes, and mnemonics.",
+        "Returns assembly listing with addresses, hex bytes, and mnemonics. Shows the memory the running program " +
+        "sees, even on a Master stopped in its VDU driver, where read_memory shows the driver's.",
     {
         session_id: z.string().describe("Session ID from create_machine"),
         address: z.number().min(0).max(65535).describe("Start address (0–65535)"),
@@ -2220,17 +2203,15 @@ tool(
     },
     async ({ session_id, address, count }) => {
         const session = requireSession(session_id);
-        const cpu = session._machine.processor;
-        const dis = cpu.disassembler;
         const lines = [];
         let addr = address;
         for (let i = 0; i < count && addr <= 0xffff; i++) {
-            const [text, nextAddr] = dis.disassemble(addr, true);
+            const { text, next } = session.debug.disassemble(addr);
             const bytes = [];
-            for (let b = addr; b < nextAddr; b++) bytes.push(cpu.peekmem(b));
+            for (let b = addr; b < next; b++) bytes.push(session.memory.peek(b));
             const hex = bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ");
             lines.push(`${addr.toString(16).padStart(4, "0").toUpperCase()}  ${hex.padEnd(8)}  ${text}`);
-            addr = nextAddr;
+            addr = next;
         }
         return { content: [{ type: "text", text: lines.join("\n") }] };
     },
