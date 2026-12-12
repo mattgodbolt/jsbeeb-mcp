@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.11.0](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.10.0...v4.11.0) (2026-12-12)
+
+
+### Features
+
+* save and load snapshot files on the Atom, on jsbeeb 3.1's public API ([#94](https://github.com/mattgodbolt/jsbeeb-mcp/issues/94)) ([c9998f6](https://github.com/mattgodbolt/jsbeeb-mcp/commit/c9998f6a453289eb5d9b18cf050953be1c040118))
+
 ## [4.10.0](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.9.0...v4.10.0) (2026-12-08)
 
 
