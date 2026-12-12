@@ -277,7 +277,8 @@ const sessions = new Map(); // sessionId → MachineSession
 
 const captures = new WeakMap(); // MachineSession → its sound capture
 
-// What create_machine fitted: MachineSession.restore doesn't check the machine is fitted as the saved one was.
+// What create_machine fitted, as its caller names it: MachineSession.restore has its own check, but lets the CPU
+// multiplier differ.
 const fittings = new WeakMap(); // MachineSession → { tube, econet, station_id, video_nula, ..., os }
 
 /** How restore_state names a fitting's value: no os is the model's own OS. */
@@ -1410,6 +1411,8 @@ tool(
 // Sound chip tools
 // ---------------------------------------------------------------------------
 
+const NoSoundChip = { content: [{ type: "text", text: "This machine has no sound chip" }] };
+
 tool(
     "read_sound_state",
     "Read the SN76489 sound chip's current register state: tone periods for " +
@@ -1422,7 +1425,7 @@ tool(
     async ({ session_id }) => {
         const session = requireSession(session_id);
         const state = session.sound.state();
-        if (!state) return { content: [{ type: "text", text: "This machine has no sound chip" }] };
+        if (!state) return NoSoundChip;
         // Convert tone periods to frequencies for convenience
         const freqs = state.tone.map((t) => (t === 0 ? 0 : 4000000 / (32 * t)));
         const lines = [
@@ -1447,6 +1450,7 @@ tool(
     },
     async ({ session_id }) => {
         const session = requireSession(session_id);
+        if (!session.sound.state()) return NoSoundChip;
         captures.set(session, session.sound.capture());
         return {
             content: [{ type: "text", text: "Sound capture started. Run the emulator, then call stop_sound_capture." }],
@@ -1465,6 +1469,7 @@ tool(
     },
     async ({ session_id, max_entries }) => {
         const session = requireSession(session_id);
+        if (!session.sound.state()) return NoSoundChip;
         const writes = captures.get(session)?.stop() ?? [];
         const total = writes.length;
 
@@ -2089,7 +2094,7 @@ tool(
     "Save the whole machine to a file in the format jsbeeb's web page saves and loads, so the page can carry " +
         "on from where this session is, or another session can with load_snapshot_file. A disc loaded by " +
         "image_ref is named by it, and one loaded by image_path is carried whole. The file holds no OS or ROMs " +
-        "given to create_machine (os, bank_roms, extra_roms): the page keeps the ones it has. Not on the Atom.",
+        "given to create_machine (os, bank_roms, extra_roms): the page keeps the ones it has.",
     {
         session_id: z.string().describe("Session ID from create_machine"),
         path: z
@@ -2118,9 +2123,9 @@ tool(
     "Put a session back to a file from save_snapshot_file or saved by jsbeeb's web page. The discs it names " +
         "are loaded first (a disc only the page can reach, such as one from its browser storage, must already " +
         "be in the drive), and the saved state goes over them. The file must come from the same model with the " +
-        "same co-processor; the OS, which the file does not hold, and other fittings (Econet, VideoNuLA, " +
-        "teletext adaptor) are not checked. The history " +
-        "starts afresh, breakpoints carry on, and pending output is dropped. Not on the Atom.",
+        "same co-processor. A file from save_snapshot_file must also come from one with the same OS, Econet, " +
+        "VideoNuLA, teletext adaptor and VDFS; the page's files do not say, so those are not checked. The history " +
+        "starts afresh, breakpoints carry on, and pending output is dropped.",
     {
         session_id: z.string().describe("Session ID to load into"),
         path: z.string().describe("Absolute path of the snapshot file, plain or gzipped (the page saves .json.gz)"),
@@ -2189,7 +2194,8 @@ tool(
 tool(
     "disassemble",
     "Disassemble 6502 machine code from the BBC Micro's memory. " +
-        "Returns assembly listing with addresses, hex bytes, and mnemonics.",
+        "Returns assembly listing with addresses, hex bytes, and mnemonics. Shows the memory the running program " +
+        "sees, even on a Master stopped in its VDU driver, where read_memory shows the driver's.",
     {
         session_id: z.string().describe("Session ID from create_machine"),
         address: z.number().min(0).max(65535).describe("Start address (0–65535)"),
