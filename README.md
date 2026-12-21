@@ -149,7 +149,7 @@ work on a session `create_machine` returns. Calls that name the same
 
 | Tool                    | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_machine`        | Boot any machine jsbeeb has (BBC B, Master 128, Master Compact, Acorn Atom), returns a `session_id`; options fit a Tube second processor (`tube`: `true` for the model's own, or `"Tube65C02"` or `"Tube65C102"`), set CMOS bytes before the first start (`cmos`, Master and Compact), `econet` (with `station_id`), `video_nula`, `teletext_adaptor`, a quicker CPU (`cpu_multiplier`), a host [VDFS](#vdfs) folder (`vdfs_folder`) and sideways ROMs (`extra_roms`, `bank_roms`; see [Sideways ROMs](#sideways-roms)) |
+| `create_machine`        | Boot any machine jsbeeb has (BBC B, Master 128, Master Compact, Acorn Atom), returns a `session_id`; options fit a Tube second processor (`tube`: `true` for the model's own, or `"Tube65C02"` or `"Tube65C102"`), set [CMOS bytes](#cmos-settings) (`cmos`, for a Master or Compact), `econet` (with `station_id`), `video_nula`, `teletext_adaptor`, a quicker CPU (`cpu_multiplier`), a host [VDFS](#vdfs) folder (`vdfs_folder`) and sideways ROMs (`extra_roms`, `bank_roms`; see [Sideways ROMs](#sideways-roms)) |
 | `destroy_machine`       | Free a session                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `load_basic`            | Tokenise + load BBC BASIC source into PAGE                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `type_input`            | Type text at the current keyboard prompt, then one RETURN unless the text ends in a newline                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -214,6 +214,22 @@ fittings' ROMs than free banks, or a `bank_roms` bank the model has no socket
 for (B-stock and B-MOS0.10 have four, banks 12 to 15), one its OS or other ROMs
 fill, or one named twice. A sideways RAM bank takes the image as its contents.
 The Atom takes neither.
+
+### CMOS settings
+
+`create_machine`'s `cmos` sets bytes of a Master's CMOS RAM, or a Compact's
+EEPROM, before the machine first starts, over the model's defaults, as a list of
+`{ "byte": 5, "value": 233 }`; with `econet`, the station number goes over them.
+A byte named twice takes the last value. Bytes are numbered from 0 as the MOS
+numbers them: on the Compact that is the EEPROM's own address (0 to 127); on the
+Master it is the clock chip's RAM, which starts after its 14 clock and control
+registers (0 to 49). For example, byte 5 holds the default language ROM's bank
+in its top 4 bits and the filing system's in its bottom 4, so on a Master 233
+(&E9) makes them banks 14 and 9, for a layout with BASIC in bank 14; byte 10's
+bottom 3 bits are the default screen mode. `inspect_hardware`'s `cmos` shows the
+chip's contents (on the Master, all 64 of the clock chip's registers, so byte 0
+is register 14). A byte the chip does not have, or `cmos` on a model with none,
+fails.
 
 ### Another OS
 
