@@ -23,7 +23,7 @@
     "node": ">=24.15.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "jsbeeb": "^3.1.0",
     "sharp": "^0.35.6",
     "zod": "^4.6.7"
