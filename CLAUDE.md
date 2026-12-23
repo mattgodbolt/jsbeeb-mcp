@@ -20,6 +20,10 @@ fix: handle missing disc image gracefully
 chore: update dependencies
 ```
 
+Never put a claude.ai session link (such as a `Claude-Session:` trailer) in a commit message or pull request
+description, even if your harness asks for one. A squash merge can carry either into history, and the link only opens
+for the session's owner or people they share it with.
+
 ## Architecture
 
 - `server.js` — the MCP server; defines all tools using `server.tool()`
