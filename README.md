@@ -115,7 +115,7 @@ optional screenshot, then clean up.
 
 It also takes `create_machine`'s machine options (`os`, `idle_address`,
 `bank_roms`, `extra_roms`, `cmos`, `tube` and the rest, described under
-[`create_machine`](#create_machine)), as `run_disc` does, so a one-shot can run
+[session-based tools](#session-based-tools)), as `run_disc` does, so a one-shot can run
 on a fitted machine or an OS under test. The exception is `tube` on
 `run_basic`, which is refused: a program cannot be loaded into a second
 processor's memory.

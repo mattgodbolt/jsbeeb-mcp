@@ -697,9 +697,9 @@ async function withBootedMachine(model, options, use) {
     const session = buildMachine(model, options);
     try {
         await session.initialise();
-        idleAddressOf(session, { required: true });
-        await bootToPrompt(session, model, 30);
         try {
+            idleAddressOf(session, { required: true });
+            await bootToPrompt(session, model, 30);
             return await use(session);
         } finally {
             await session.flushVdfs();
