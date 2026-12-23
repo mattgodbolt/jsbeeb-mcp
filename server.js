@@ -494,6 +494,222 @@ function tool(name, description, schema, handler) {
 }
 
 // ---------------------------------------------------------------------------
+// The machine create_machine, run_basic and run_disc build
+// ---------------------------------------------------------------------------
+
+/** What a machine is made of beyond its model, as the tools that build one take it. */
+const MachineOptions = {
+    os: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+            "An OS image to run in place of the model's, named as a ROM is (see bank_roms): 16K, or 16K " +
+                "followed by ROMs for the top sideways banks, as jsbeeb's own are (a Master 128's whole " +
+                "image fills banks 9 to 15, a Compact's 13 to 15). The model's other ROMs still load below " +
+                "it, and bank_roms can fill a bank it leaves empty. A 16K Master OS leaves banks 9 to 15 " +
+                "empty: give its ROMs for the banks they shipped in, as the MOS pages some by number (its " +
+                "utilities ROM in 15, and the bank of its further code: 14 for MOS 3.20, 9 for 3.50), and " +
+                "the CMOS takes the language from 12 and the filing system from 9 by default. A fitting's ROM " +
+                "(ANFS with econet, ATS with teletext_adaptor, VDFS with vdfs_folder) goes in the highest bank " +
+                "left after the banks bank_roms names, unless bank_roms names its file (anfs-4.25.rom, " +
+                "ats-3.0.rom) for a bank itself. It should be of the model's family (a Master-series MOS on a " +
+                "Master or Compact): nothing checks it, and flush_keyboard_buffer looks for the keyboard " +
+                "buffer where the model's own OS keeps it. Not on the Atom",
+        ),
+    idle_address: z
+        .number()
+        .int()
+        .min(0)
+        .max(0xffff)
+        .optional()
+        .describe(
+            "Where the OS waits for a key, which create_machine, run_basic, run_disc and run_until_prompt run to. By default " +
+                "the model's, or with os, found in the image: a Master-series MOS's BIT &E6 between BCC " +
+                "and BPL. Give it for an OS where it is not found, such as a BBC B's: without it, run_basic " +
+                "and run_disc fail, as does create_machine unless wait_for_prompt is false, and " +
+                "run_until_prompt fails on the machine it then makes. create_machine gives the address in " +
+                "use as idle_address, when one is known",
+        ),
+    tube: z
+        .union([z.boolean(), z.enum(Object.values(CoProcessor))])
+        .default(false)
+        .describe(
+            "Attach a second processor: true for the one this model was sold with (a 3MHz 65C02 for a BBC B, " +
+                `the 4MHz 65C102 Turbo board for a Master), or "${CoProcessor.tube6502}" or ` +
+                `"${CoProcessor.turbo65c102}" to choose. Not on the Atom`,
+        ),
+    econet: z
+        .boolean()
+        .default(false)
+        .describe(
+            "Fit Econet, with a file server on the network. A Master gets the ANFS ROM too: *NET, then " +
+                "*I AM SYST logs on (MasterANFS boots into it, so *NET is not needed). A BBC B gets the " +
+                "network hardware but no NFS ROM, so it cannot log on. Not on the Atom",
+        ),
+    station_id: z
+        .number()
+        .int()
+        .min(1)
+        .max(FileServerStationId - 1)
+        .optional()
+        .describe(`This machine's Econet station number, with econet (default ${DefaultStationId})`),
+    video_nula: z
+        .boolean()
+        .default(false)
+        .describe(
+            "Fit a VideoNuLA in place of the video ULA, for programs that use its extended palette " +
+                "and modes (written at &FE22 and &FE23). Not on the Atom",
+        ),
+    extra_roms: z
+        .array(RomRef)
+        .optional()
+        .describe(
+            "Sideways ROMs to fit in the banks the model leaves free, highest first, passing over its " +
+                "sideways RAM. Fails if there are not enough free banks. Not on the Atom",
+        ),
+    teletext_adaptor: z
+        .boolean()
+        .default(false)
+        .describe(
+            "Fit the Acorn teletext adaptor, receiving jsbeeb's recorded broadcasts. Its software is a " +
+                "sideways ROM, such as extra_roms ['ats-3.0.rom']. Not on the Atom",
+        ),
+    cpu_multiplier: z
+        .number()
+        .positive()
+        .max(MaxCpuMultiplier)
+        .default(1)
+        .describe(
+            "Run the CPU this many times as fast as the rest of the machine. Cycle counts are the CPU's, so " +
+                "a timeout in seconds (which counts cycles at the model's own speed) covers less of the " +
+                "machine's time; the seconds reported by history and who_wrote allow for it",
+        ),
+    vdfs_folder: z
+        .string()
+        .optional()
+        .describe(
+            "Absolute path of a folder on this machine to serve to the BBC as the VDFS filing system: its " +
+                "files are the BBC's, and what the BBC saves lands in it. Select it with type_input '*VDFS' " +
+                "(a break leaves the DFS or ADFS in charge). Everything the BBC has written, open files " +
+                "included, is in the folder by the time each call returns. As with Econet, no history is " +
+                "kept, since a replay cannot repeat the folder. Not on the Atom or the B with MOS 0.10",
+        ),
+    bank_roms: z
+        .array(
+            z.object({
+                bank: z.number().int().min(0).max(15).describe("The sideways bank to fit it in"),
+                rom: RomRef,
+            }),
+        )
+        .optional()
+        .describe(
+            "Sideways ROMs to fit in the banks they name, before the fittings' ROMs and extra_roms fill the " +
+                "rest. Fails for a bank the model has no socket for (B-stock and B-MOS0.10 have only 12 to " +
+                "15), one its OS or other ROMs fill, one named twice, or one that leaves a fitting's ROM no " +
+                "bank. A sideways RAM bank takes the image as its contents. Not on the Atom",
+        ),
+    cmos: z
+        .array(
+            z.object({
+                byte: z.number().int().min(0).describe("The byte's number as *CONFIGURE's CMOS map numbers it, from 0"),
+                value: z.number().int().min(0).max(255),
+            }),
+        )
+        .optional()
+        .describe(
+            "On a Master or Master Compact, CMOS (on the Compact, EEPROM) bytes to set before the machine " +
+                "first starts, over the model's defaults; Econet's station number goes over these. Fails for " +
+                "a byte the chip does not have, or on any other model",
+        ),
+};
+
+/** The machine `model` and the MachineOptions given describe, not yet initialised. */
+function buildMachine(
+    model,
+    {
+        os,
+        idle_address,
+        tube,
+        econet,
+        station_id,
+        video_nula,
+        teletext_adaptor,
+        cpu_multiplier,
+        vdfs_folder,
+        extra_roms,
+        bank_roms,
+        cmos,
+    },
+) {
+    const { isAtom } = findModel(model);
+    if (econet && isAtom) throw new Error("The Atom has no Econet");
+    if (video_nula && isAtom) throw new Error("The Atom has no video ULA to replace with a VideoNuLA");
+    if (teletext_adaptor && isAtom) throw new Error("The Atom has no teletext adaptor");
+    if (extra_roms?.length && isAtom) throw new Error("The Atom has no sideways ROM banks to load a ROM into");
+    if (os !== undefined && isAtom) throw new Error("The Atom's OS cannot be replaced");
+    if (vdfs_folder !== undefined && !isAbsolute(vdfs_folder)) {
+        throw new Error(`vdfs_folder must be an absolute path, not "${vdfs_folder}"`);
+    }
+    return new MachineSession(model, {
+        tube,
+        econet,
+        stationId: station_id,
+        hasVideoNula: video_nula,
+        hasTeletextAdaptor: teletext_adaptor,
+        cpuMultiplier: cpu_multiplier,
+        vdfsFolder: vdfs_folder,
+        extraRoms: extra_roms,
+        bankRoms: bank_roms,
+        ...(cmos && { cmos: { initial: Object.fromEntries(cmos.map(({ byte, value }) => [byte, value])) } }),
+        os,
+        idleAddress: idle_address,
+    });
+}
+
+/**
+ * The address the machine waits for a key at. A given OS may have none to find: then this is undefined, or an
+ * error if the caller is going to run to the prompt.
+ */
+function idleAddressOf(session, { required }) {
+    try {
+        return session.idleAddress;
+    } catch (error) {
+        if (required) throw new Error(`${error.message} with idle_address`, { cause: error });
+        return undefined;
+    }
+}
+
+async function bootToPrompt(session, model, timeoutSecs, advice = "") {
+    try {
+        return await session.boot(timeoutSecs);
+    } catch (error) {
+        // How the run says it ended without reaching the prompt.
+        if (!(error instanceof AssertionError)) throw error;
+        throw new Error(`The ${model} reached no prompt in ${timeoutSecs} emulated seconds${advice}`, {
+            cause: error,
+        });
+    }
+}
+
+/** Boots a machine to its prompt for the one call of `use`, then destroys it. */
+async function withBootedMachine(model, options, use) {
+    const session = buildMachine(model, options);
+    try {
+        await session.initialise();
+        idleAddressOf(session, { required: true });
+        await bootToPrompt(session, model, 30);
+        try {
+            return await use(session);
+        } finally {
+            await session.flushVdfs();
+        }
+    } finally {
+        session.destroy();
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Tool: create_machine
 // ---------------------------------------------------------------------------
 
@@ -517,174 +733,11 @@ tool(
                     "boot_output, for a machine that may stop short of a prompt: run_for_cycles, run_until_prompt, screenshot and " +
                     "reset take it from there",
             ),
-        os: z
-            .string()
-            .min(1)
-            .optional()
-            .describe(
-                "An OS image to run in place of the model's, named as a ROM is (see bank_roms): 16K, or 16K " +
-                    "followed by ROMs for the top sideways banks, as jsbeeb's own are (a Master 128's whole " +
-                    "image fills banks 9 to 15, a Compact's 13 to 15). The model's other ROMs still load below " +
-                    "it, and bank_roms can fill a bank it leaves empty. A 16K Master OS leaves banks 9 to 15 " +
-                    "empty: give its ROMs for the banks they shipped in, as the MOS pages some by number (its " +
-                    "utilities ROM in 15, and the bank of its further code: 14 for MOS 3.20, 9 for 3.50), and " +
-                    "the CMOS takes the language from 12 and the filing system from 9 by default. A fitting's ROM " +
-                    "(ANFS with econet, ATS with teletext_adaptor, VDFS with vdfs_folder) goes in the highest bank " +
-                    "left after the banks bank_roms names, unless bank_roms names its file (anfs-4.25.rom, " +
-                    "ats-3.0.rom) for a bank itself. It should be of the model's family (a Master-series MOS on a " +
-                    "Master or Compact): nothing checks it, and flush_keyboard_buffer looks for the keyboard " +
-                    "buffer where the model's own OS keeps it. Not on the Atom",
-            ),
-        idle_address: z
-            .number()
-            .int()
-            .min(0)
-            .max(0xffff)
-            .optional()
-            .describe(
-                "Where the OS waits for a key, which create_machine and run_until_prompt run to. By default " +
-                    "the model's, or with os, found in the image: a Master-series MOS's BIT &E6 between BCC " +
-                    "and BPL. Give it for an OS where it is not found, such as a BBC B's: without it, " +
-                    "create_machine fails unless wait_for_prompt is false, and run_until_prompt fails on the " +
-                    "machine made. The result gives the address in use as idle_address, when one is known",
-            ),
-        tube: z
-            .union([z.boolean(), z.enum(Object.values(CoProcessor))])
-            .default(false)
-            .describe(
-                "Attach a second processor: true for the one this model was sold with (a 3MHz 65C02 for a BBC B, " +
-                    `the 4MHz 65C102 Turbo board for a Master), or "${CoProcessor.tube6502}" or ` +
-                    `"${CoProcessor.turbo65c102}" to choose. Not on the Atom`,
-            ),
-        econet: z
-            .boolean()
-            .default(false)
-            .describe(
-                "Fit Econet, with a file server on the network. A Master gets the ANFS ROM too: *NET, then " +
-                    "*I AM SYST logs on (MasterANFS boots into it, so *NET is not needed). A BBC B gets the " +
-                    "network hardware but no NFS ROM, so it cannot log on. Not on the Atom",
-            ),
-        station_id: z
-            .number()
-            .int()
-            .min(1)
-            .max(FileServerStationId - 1)
-            .optional()
-            .describe(`This machine's Econet station number, with econet (default ${DefaultStationId})`),
-        video_nula: z
-            .boolean()
-            .default(false)
-            .describe(
-                "Fit a VideoNuLA in place of the video ULA, for programs that use its extended palette " +
-                    "and modes (written at &FE22 and &FE23). Not on the Atom",
-            ),
-        extra_roms: z
-            .array(RomRef)
-            .optional()
-            .describe(
-                "Sideways ROMs to fit in the banks the model leaves free, highest first, passing over its " +
-                    "sideways RAM. Fails if there are not enough free banks. Not on the Atom",
-            ),
-        teletext_adaptor: z
-            .boolean()
-            .default(false)
-            .describe(
-                "Fit the Acorn teletext adaptor, receiving jsbeeb's recorded broadcasts. Its software is a " +
-                    "sideways ROM, such as extra_roms ['ats-3.0.rom']. Not on the Atom",
-            ),
-        cpu_multiplier: z
-            .number()
-            .positive()
-            .max(MaxCpuMultiplier)
-            .default(1)
-            .describe(
-                "Run the CPU this many times as fast as the rest of the machine. Cycle counts are the CPU's, so " +
-                    "a timeout in seconds (which counts cycles at the model's own speed) covers less of the " +
-                    "machine's time; the seconds reported by history and who_wrote allow for it",
-            ),
-        vdfs_folder: z
-            .string()
-            .optional()
-            .describe(
-                "Absolute path of a folder on this machine to serve to the BBC as the VDFS filing system: its " +
-                    "files are the BBC's, and what the BBC saves lands in it. Select it with type_input '*VDFS' " +
-                    "(a break leaves the DFS or ADFS in charge). Everything the BBC has written, open files " +
-                    "included, is in the folder by the time each call returns. As with Econet, no history is " +
-                    "kept, since a replay cannot repeat the folder. Not on the Atom or the B with MOS 0.10",
-            ),
-        bank_roms: z
-            .array(
-                z.object({
-                    bank: z.number().int().min(0).max(15).describe("The sideways bank to fit it in"),
-                    rom: RomRef,
-                }),
-            )
-            .optional()
-            .describe(
-                "Sideways ROMs to fit in the banks they name, before the fittings' ROMs and extra_roms fill the " +
-                    "rest. Fails for a bank the model has no socket for (B-stock and B-MOS0.10 have only 12 to " +
-                    "15), one its OS or other ROMs fill, one named twice, or one that leaves a fitting's ROM no " +
-                    "bank. A sideways RAM bank takes the image as its contents. Not on the Atom",
-            ),
-        cmos: z
-            .array(
-                z.object({
-                    byte: z
-                        .number()
-                        .int()
-                        .min(0)
-                        .describe("The byte's number as *CONFIGURE's CMOS map numbers it, from 0"),
-                    value: z.number().int().min(0).max(255),
-                }),
-            )
-            .optional()
-            .describe(
-                "On a Master or Master Compact, CMOS (on the Compact, EEPROM) bytes to set before the machine " +
-                    "first starts, over the model's defaults; Econet's station number goes over these. Fails for " +
-                    "a byte the chip does not have, or on any other model",
-            ),
+        ...MachineOptions,
     },
-    async ({
-        model,
-        boot_timeout_secs,
-        wait_for_prompt,
-        os,
-        idle_address,
-        tube,
-        econet,
-        station_id,
-        video_nula,
-        teletext_adaptor,
-        cpu_multiplier,
-        vdfs_folder,
-        extra_roms,
-        bank_roms,
-        cmos,
-    }) => {
-        const modelSpec = findModel(model);
-        const { isAtom } = modelSpec;
-        if (econet && isAtom) throw new Error("The Atom has no Econet");
-        if (video_nula && isAtom) throw new Error("The Atom has no video ULA to replace with a VideoNuLA");
-        if (teletext_adaptor && isAtom) throw new Error("The Atom has no teletext adaptor");
-        if (extra_roms?.length && isAtom) throw new Error("The Atom has no sideways ROM banks to load a ROM into");
-        if (os !== undefined && isAtom) throw new Error("The Atom's OS cannot be replaced");
-        if (vdfs_folder !== undefined && !isAbsolute(vdfs_folder)) {
-            throw new Error(`vdfs_folder must be an absolute path, not "${vdfs_folder}"`);
-        }
-        const session = new MachineSession(model, {
-            tube,
-            econet,
-            stationId: station_id,
-            hasVideoNula: video_nula,
-            hasTeletextAdaptor: teletext_adaptor,
-            cpuMultiplier: cpu_multiplier,
-            vdfsFolder: vdfs_folder,
-            extraRoms: extra_roms,
-            bankRoms: bank_roms,
-            ...(cmos && { cmos: { initial: Object.fromEntries(cmos.map(({ byte, value }) => [byte, value])) } }),
-            os,
-            idleAddress: idle_address,
-        });
+    async ({ model, boot_timeout_secs, wait_for_prompt, ...options }) => {
+        const session = buildMachine(model, options);
+        const { os, econet, station_id, video_nula, teletext_adaptor, cpu_multiplier, vdfs_folder } = options;
         const vdfs = vdfs_folder !== undefined;
         fittings.set(session, {
             tube: session.coProcessor ?? false,
@@ -699,27 +752,15 @@ tool(
         await session.initialise();
         // No replay can repeat a network or a host folder, so such a machine keeps no history to pay for.
         if (!econet && !vdfs) session.keepHistory(PageHistory);
-        // A given OS may have no idle address to find: a machine that waits for its prompt needs one given.
-        let idleAddress;
-        try {
-            idleAddress = session.idleAddress;
-        } catch (error) {
-            if (wait_for_prompt) throw new Error(`${error.message} with idle_address`, { cause: error });
-        }
-        let bootOutput;
-        if (wait_for_prompt) {
-            try {
-                bootOutput = await session.boot(boot_timeout_secs);
-            } catch (error) {
-                // How the run says it ended without reaching the prompt.
-                if (!(error instanceof AssertionError)) throw error;
-                throw new Error(
-                    `The ${model} reached no prompt in ${boot_timeout_secs} emulated seconds. With ` +
-                        "wait_for_prompt false, create_machine keeps the machine at power-on instead",
-                    { cause: error },
-                );
-            }
-        }
+        const idleAddress = idleAddressOf(session, { required: wait_for_prompt });
+        const bootOutput = wait_for_prompt
+            ? await bootToPrompt(
+                  session,
+                  model,
+                  boot_timeout_secs,
+                  ". With wait_for_prompt false, create_machine keeps the machine at power-on instead",
+              )
+            : undefined;
         const id = newSessionId();
         sessions.set(id, session);
         return {
@@ -1334,13 +1375,11 @@ tool(
         model: z.enum(ModelNames).default("B-DFS1.2").describe(ModelDescription),
         timeout_secs: z.number().default(30).describe("Max emulated seconds to allow the disc to boot and run"),
         screenshot: z.boolean().default(true).describe("Include a screenshot of the final screen state"),
+        ...MachineOptions,
     },
-    async ({ image_path, image_ref, model, timeout_secs, screenshot: wantScreenshot }) => {
+    async ({ image_path, image_ref, model, timeout_secs, screenshot: wantScreenshot, ...options }) => {
         const ref = mediaRef({ image_path, image_ref });
-        const session = new MachineSession(model);
-        try {
-            await session.initialise();
-            await session.boot(30);
+        return withBootedMachine(model, options, async (session) => {
             const { disc: name, ignored } = await autobootMachine(session, { ref });
             await session.runFor(secondsOfCycles(model, timeout_secs));
             const output = session.drainOutput();
@@ -1358,9 +1397,7 @@ tool(
             }
 
             return { content: [{ type: "text", text: JSON.stringify(result) }] };
-        } finally {
-            session.destroy();
-        }
+        });
     },
 );
 
@@ -1372,18 +1409,19 @@ tool(
     "run_basic",
     "One-shot convenience tool: boot a BBC Micro, load a BASIC program, run it, " +
         "return all text output and a screenshot, then destroy the session. " +
-        "Perfect for quickly trying out ideas without managing sessions.",
+        "Perfect for quickly trying out ideas without managing sessions. It takes create_machine's machine " +
+        "options, except tube: a program cannot be loaded into a second processor's memory.",
     {
         source: z.string().describe("BBC BASIC source code to run"),
         model: z.enum(ModelNames).default("B-DFS1.2").describe(ModelDescription),
         timeout_secs: z.number().default(30).describe("Max emulated seconds to allow the program to run"),
         screenshot: z.boolean().default(true).describe("Include a screenshot of the final screen state"),
+        ...MachineOptions,
     },
-    async ({ source, model, timeout_secs, screenshot: wantScreenshot }) => {
-        const session = new MachineSession(model);
-        try {
-            await session.initialise();
-            await session.boot(30);
+    async ({ source, model, timeout_secs, screenshot: wantScreenshot, ...options }) => {
+        // MachineSession.loadBasic writes the host's memory, so the program would never reach the parasite.
+        if (options.tube) throw new Error("run_basic cannot run a program on a second processor");
+        return withBootedMachine(model, options, async (session) => {
             await session.loadBasic(source);
             await session.type("RUN");
             const output = await session.runUntilPrompt(timeout_secs);
@@ -1401,9 +1439,7 @@ tool(
             }
 
             return { content: [{ type: "text", text: JSON.stringify(result) }] };
-        } finally {
-            session.destroy();
-        }
+        });
     },
 );
 

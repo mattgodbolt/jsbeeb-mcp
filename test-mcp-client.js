@@ -9,7 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { findModel } from "jsbeeb";
 import sharp from "sharp";
-import { writeFileSync, readFileSync, unlinkSync, mkdtempSync, rmSync } from "fs";
+import { writeFileSync, readFileSync, unlinkSync, mkdtempSync, rmSync, existsSync } from "fs";
 import { crc32 } from "zlib";
 import { tmpdir } from "os";
 import { resolve, dirname, join } from "path";
@@ -1239,6 +1239,40 @@ async function main() {
         "and run_until_prompt on it fails at once",
         noIdlePrompt.isError === true && textContent(noIdlePrompt).includes("Can't find where the OS waits for a key"),
     );
+
+    // The one-shot tools build the same machines.
+    const oneShot = async (name, args) => {
+        const result = await client.callTool({ name, arguments: { screenshot: false, ...args } });
+        return result.isError ? { error: textContent(result) } : JSON.parse(textContent(result)).output;
+    };
+    const bannerAt = 0xc000 + Buffer.from(changedMaster.os).indexOf(changedMaster.banner);
+    const onMasterOs = await oneShot("run_basic", {
+        source: `10 *FX200,3\n20 PRINT ?&258\n30 PRINT CHR$(?&${bannerAt.toString(16).toUpperCase()})\n`,
+        model: "Master",
+        os: masterOs,
+        bank_roms: masterBankRoms,
+    });
+    ok("run_basic runs on an OS and bank ROMs given", /\b3\s+X\b/.test(onMasterOs.screenText));
+    const onTube = await oneShot("run_basic", { source: "10 PRINT 1\n", tube: true });
+    ok("run_basic refuses a second processor", onTube.error?.includes("second processor"));
+    const discOnMaster = await oneShot("run_disc", {
+        image_path: resolve(__dirname, "examples/hello.ssd"),
+        model: "Master",
+        os: masterOs,
+        bank_roms: masterBankRoms,
+        timeout_secs: 10,
+    });
+    ok("run_disc boots a Master OS given", discOnMaster.screenText?.includes(changedMaster.banner));
+    const noIdleOneShot = await oneShot("run_basic", { source: "10 PRINT 1\n", os: bOsRef });
+    ok("run_basic says at once that a B's OS needs idle_address", noIdleOneShot.error?.includes("idle_address"));
+    const bOneShot = await oneShot("run_basic", { source: "10 PRINT 6*7\n", os: bOsRef, idle_address: 0xe581 });
+    ok("and runs on it once given one", bOneShot.screenText?.includes("42"));
+    const atomFitted = await oneShot("run_basic", { source: "10 PRINT 1\n", model: "Atom", econet: true });
+    ok("run_basic refuses what the model cannot take", atomFitted.error?.includes("The Atom has no Econet"));
+    const oneShotFolder = mkdtempSync(join(tmpdir(), "jsbeeb-mcp-oneshot-vdfs-"));
+    await oneShot("run_basic", { source: "10 *VDFS\n20 *SAVE KEPT 1900 +10\n", vdfs_folder: oneShotFolder });
+    ok("what run_basic saves to vdfs_folder is in it afterwards", existsSync(join(oneShotFolder, "KEPT")));
+    rmSync(oneShotFolder, { recursive: true, force: true });
     await callTool(client, "destroy_machine", { session_id: bUnbooted.session_id });
 
     const atomOs = await client.callTool({ name: "create_machine", arguments: { model: "Atom", os: bOsRef } });
