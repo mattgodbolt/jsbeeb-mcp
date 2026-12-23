@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.11.1](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.11.0...v4.11.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** bump @modelcontextprotocol/sdk ([#98](https://github.com/mattgodbolt/jsbeeb-mcp/issues/98)) ([5038280](https://github.com/mattgodbolt/jsbeeb-mcp/commit/5038280171e49bc3b5caea9f6b6c0db792a9d930))
+* **deps:** bump jsbeeb from 3.1.0 to 3.4.0 ([#100](https://github.com/mattgodbolt/jsbeeb-mcp/issues/100)) ([9f1d8b5](https://github.com/mattgodbolt/jsbeeb-mcp/commit/9f1d8b527cecef60bfb91998a0294f835c0cd818))
+* **deps:** jsbeeb 3.5.0 ([#102](https://github.com/mattgodbolt/jsbeeb-mcp/issues/102)) ([3760f6c](https://github.com/mattgodbolt/jsbeeb-mcp/commit/3760f6cffc9bad672b9117e5a47ee8c4308cf05c))
+
 ## [4.11.0](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.10.0...v4.11.0) (2026-12-12)
 
 
