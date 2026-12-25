@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.0](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.11.1...v4.12.0) (2026-12-25)
+
+
+### Features
+
+* let run_basic and run_disc take create_machine's machine options ([#103](https://github.com/mattgodbolt/jsbeeb-mcp/issues/103)) ([749cce4](https://github.com/mattgodbolt/jsbeeb-mcp/commit/749cce4380b3b5d551767b3b8118af028ab3c792))
+
 ## [4.11.1](https://github.com/mattgodbolt/jsbeeb-mcp/compare/v4.11.0...v4.11.1) (2026-12-23)
 
 
